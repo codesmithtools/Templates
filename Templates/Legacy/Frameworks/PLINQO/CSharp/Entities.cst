@@ -251,10 +251,9 @@
         string parentFileName = className + ".cs";
         parentFileName = Path.Combine(rootDirectory, parentFileName);
 
-        if (File.Exists(parentFileName))
-        {
-            partialClass.ExistingFile = new CodeFileParser(parentFileName);
-        }
+        // 9.0: a new entity's file has none (8.x kept the last entity's, so a new table's Metadata copied that entity's
+        // members of the same name, its [Required] on a nullable column too)
+        partialClass.ExistingFile = File.Exists(parentFileName) ? new CodeFileParser(parentFileName) : null;
 
         InsertClassMergeStrategy insertClassMergeStrategy = new InsertClassMergeStrategy(ICSharpCode.NRefactory.SupportedLanguage.CSharp, "Metadata")
         {
