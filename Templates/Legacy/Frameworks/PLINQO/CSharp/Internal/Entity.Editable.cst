@@ -55,6 +55,41 @@ public void WriteMemberAsWritten(ICSharpCode.NRefactory.Ast.PropertyDeclaration 
     Response.WriteLine(ExistingFile.GetSection(start, end, "            "));
     Response.WriteLine();
 }
+
+// 9.0: whether the file's nullable annotations are on where its Metadata class is (#nullable enable, or enable
+// annotations): a new member of a reference type is then written with ?, as a member as written keeps it, so it builds
+// without CS8618. Off (8.x's member) in a file that doesn't say so, and in a new file.
+private CodeFileParser _nullableFile;
+private bool _nullableAnnotations;
+public bool NullableAnnotations()
+{
+    // one template renders every entity's file (Entities.cst): what's found is the file's it's rendering now
+    if (_nullableFile != ExistingFile || ExistingFile == null)
+    {
+        _nullableFile = ExistingFile;
+        bool on = false;
+        if (ExistingFile != null && ExistingFile.SourceContents != null)
+        {
+            foreach (string line in ExistingFile.SourceContents)
+            {
+                if (Regex.IsMatch(line, @"\bclass\s+Metadata\b"))
+                    break;
+                Match directive = Regex.Match(line, @"^\s*#\s*nullable\s+(?<setting>\w+)(?:\s+(?<target>\w+))?");
+                if (!directive.Success || directive.Groups["target"].Value == "warnings")
+                    continue;
+                on = directive.Groups["setting"].Value == "enable";
+            }
+        }
+        _nullableAnnotations = on;
+    }
+    return _nullableAnnotations;
+}
+
+// A new member's type: a reference type's with ? where the file's nullable annotations are on.
+public string NewMemberType(string type, bool referenceType)
+{
+    return referenceType && NullableAnnotations() && !type.EndsWith("?") ? type + "?" : type;
+}
 </script>
 using System;
 using System.Linq;
@@ -159,7 +194,7 @@ namespace <%= Database.EntityNamespace %>
                     }
                 }
             %>
-            public <%= dataType %> <%=column.Member%> { get; set; }
+            public <%= NewMemberType(dataType, enumType == null && !CommonUtility.IsNullableType(column.Type)) %> <%=column.Member%> { get; set; }
 
 <%            } // for each column
 
@@ -170,7 +205,7 @@ namespace <%= Database.EntityNamespace %>
                     WriteMemberAsWritten(sourceAttributes.PropertyMap[association.Member]);
                     continue;
                 } %>
-            public <%= CSharpAlias[association.Type] %> <%=association.Member%> { get; set; }
+            public <%= NewMemberType(CSharpAlias[association.Type], true) %> <%=association.Member%> { get; set; }
 
 <%            }
 
@@ -181,7 +216,7 @@ namespace <%= Database.EntityNamespace %>
                     WriteMemberAsWritten(sourceAttributes.PropertyMap[association.Member]);
                     continue;
                 } %>
-            public EntitySet<<%= CSharpAlias[association.Type] %>> <%=association.Member%> { get; set; }
+            public <%= NewMemberType("EntitySet<" + CSharpAlias[association.Type] + ">", true) %> <%=association.Member%> { get; set; }
 
 <%            } %>
         }

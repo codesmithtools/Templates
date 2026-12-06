@@ -64,8 +64,11 @@ When it's generated again:
   nullable annotations builds as it did. Its type isn't updated when the column's changes: the members are there for
   their attributes, and their types don't matter.
 - A new column or association gets a member as 8.x wrote it: `public string Status { get; set; }`, with `[Required]`,
-  `[DataType(...)]` or `[Now(...)]` where the column calls for one. In a file with `#nullable enable`, give it a `?` or
-  an initializer, or the compiler warns (CS8618); it's kept from then on.
+  `[DataType(...)]` or `[Now(...)]` where the column calls for one. In a file that says `#nullable enable` above its
+  `Metadata` class, a reference type's has a `?` (`public string? Status { get; set; }`), so it builds without CS8618;
+  where nullable is on for the whole project instead, give it a `?` yourself (it's kept from then on).
+- A new table's entity file is its own (C# and VB): 8.x made it from the file of the entity generated before it, so
+  its `Metadata` class copied that entity's members of the same name (a `[Required]` on a nullable column).
 - A member for a column or association that's gone is removed, and so is anything else in the class: put other code
   outside it.
 - The class is written at the indentation of the one it replaces, so a file with a file-scoped namespace, or one
