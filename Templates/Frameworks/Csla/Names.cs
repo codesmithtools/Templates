@@ -284,7 +284,12 @@ public static class Names
     public static string Inverse(TableKeySchema key) => Inverse(key, "");
 
     /// <summary>The navigation back, with tables excluded (which have none).</summary>
-    public static string Inverse(TableKeySchema key, string exclude) => Navigations(key.PrimaryKeyTable, exclude)[(key, true)];
+    public static string Inverse(TableKeySchema key, string exclude)
+    {
+        // A child can be refreshed independently. Its new keys still compare equal by name to the old ones.
+        Relationships(key.ForeignKeyTable);
+        return Navigations(key.PrimaryKeyTable, exclude)[(key, true)];
+    }
 
     // A table's navigation names, to the tables its keys refer to and back from the tables that refer to it (a key of
     // the table to itself has both), each once.
@@ -403,8 +408,18 @@ public static class Names
     public static IEnumerable<TableKeySchema> ReferencesTo(TableSchema table) => ReferencesTo(table, "");
 
     /// <summary>The foreign keys that refer to a table, with tables excluded (whose keys aren't relationships).</summary>
-    public static IEnumerable<TableKeySchema> ReferencesTo(TableSchema table, string exclude) =>
-        Relationships(table).Incoming.Where(k => Related(k, exclude));
+    public static IEnumerable<TableKeySchema> ReferencesTo(TableSchema table, string exclude)
+    {
+        var entry = Relationships(table);
+        foreach (var source in entry.Sources)
+            if (!ReferenceEquals(source.Keys, source.Table.Keys))
+            {
+                Relationships(source.Table);
+                entry = Relationships(table);
+                break;
+            }
+        return entry.Incoming.Where(k => Related(k, exclude));
+    }
 
     // One pass over the foreign keys, in database order. Every key to a parent shares that parent's navigation names.
     // Refresh can replace a table's keys without replacing the table or the database's table collection.
@@ -412,6 +427,7 @@ public static class Names
     {
         public readonly TableKeySchemaCollection Keys = keys;
         public readonly List<TableKeySchema> Incoming = new();
+        public readonly List<(TableSchema Table, TableKeySchemaCollection Keys)> Sources = new();
         public readonly Dictionary<string, Dictionary<(TableKeySchema, bool), string>> Names = new();
     }
 
@@ -432,7 +448,11 @@ public static class Names
             foreach (TableSchema t in tables)
                 foreach (TableKeySchema key in t.ForeignKeys)
                     if (index.TryGetValue((key.PrimaryKeyTable.Owner, key.PrimaryKeyTable.Name), out var parent))
+                    {
                         parent.Incoming.Add(key);
+                        if (parent.Sources.Count == 0 || !ReferenceEquals(parent.Sources[^1].Table, t))
+                            parent.Sources.Add((t, t.Keys));
+                    }
             return index[at];
         }
     }
