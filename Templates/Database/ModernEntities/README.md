@@ -45,8 +45,8 @@ Core's, for its provider for that database (`UseSqlServer`, `UseNpgsql`, `UseMyS
     `DateTime` and `TimeSpan`).
   - A column's default is `HasDefaultValue(5)` for a literal of the property's type, and `HasDefaultValueSql("now()")`
     for anything else. EF Core leaves a property at its sentinel (.NET's default: `0`, `null`) out of an insert, so the
-    database's default is written. A value type's literal default is its sentinel too (`HasSentinel`), so `false`
-    can still be written where the default is `true`.
+    database's default is written. A value type's literal default is its sentinel too (`HasSentinel`), and what the
+    property starts as (`= true;`): a new object has it, and `false` can still be written.
 - A table's key to itself is named for its column, as EF Core's scaffolding names it: `ParentId`'s navigation is
   `Parent`, and the rows that refer to one are `InverseParent`.
 - A configuration's class gives way to a table's entity of its name: next to a `ProductConfiguration` table, `Product`'s

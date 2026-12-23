@@ -637,6 +637,14 @@ public static class Names
         return settings;
     }
 
+    /// <summary>What a property starts as, where that isn't .NET's default: its column's default (" = true;"), the same as its
+    /// sentinel (HasSentinel). A new object that's saved without it set then has the database's default, not false or 0.</summary>
+    public static string Initial(ColumnSchema column)
+    {
+        string sentinel = Default(column).FirstOrDefault(s => s.StartsWith("HasSentinel(", StringComparison.Ordinal));
+        return sentinel == null ? "" : " = " + sentinel.Substring("HasSentinel(".Length).TrimEnd(')') + ";";
+    }
+
     // MySQL: whether a default is an expression, not the value itself
     private static bool IsExpression(ColumnSchema column, string text) =>
         Text(column, "CS_ColumnExtra").ToUpperInvariant().Contains("DEFAULT_GENERATED") ||
