@@ -34,9 +34,10 @@ public static class Names
 
     private static readonly Dictionary<string, Regex[]> GlobsOf = new Dictionary<string, Regex[]>();
 
-    /// <summary>A database's tables, but those excluded: the ones with an entity.</summary>
+    /// <summary>A database's tables, but those excluded and temporal tables' history tables (the database writes those,
+    /// and EF Core reads them through their table: TemporalAsOf): the ones with an entity.</summary>
     public static List<TableSchema> Tables(DatabaseSchema database, string exclude) =>
-        database.Tables.Cast<TableSchema>().Where(t => !Excluded(t, exclude)).ToList();
+        database.Tables.Cast<TableSchema>().Where(t => !Excluded(t, exclude) && !(Flag(t, "CS_IsHistoryTable") == true)).ToList();
 
     /// <summary>The database's dialect: SqlServer, PostgreSQL, MySQL or SQLite (SQL scripts': theirs; a schema snapshot's:
     /// the provider's it was taken with), or another provider's name.</summary>
@@ -58,49 +59,64 @@ public static class Names
 
     /// <summary>The entity's class: the table's name in Pascal case, singular (Orders: Order); with its owner's in front
     /// when another owner has a table that would have the same name; with Entity after it when it's the name of a type
-    /// the generated code uses (Task: TaskEntity, Guid: GuidEntity).</summary>
-    public static string Entity(TableSchema table)
-    {
-        string name = Name(table);
-        return Taken(name) ? name + "Entity" : name;
-    }
-
-    // The table's name for its class, before Entity() makes it one no type has.
-    private static string Name(TableSchema table)
-    {
-        string name = Bare(table);
-        bool twice = BareNames.GetValue(table.Database.Tables, tables => tables.Cast<TableSchema>().GroupBy(Bare).ToDictionary(g => g.Key, g => g.Count()))
-            .TryGetValue(name, out int count) && count > 1;
-        return twice ? Identifier(StringUtil.ToPascalCase(table.Owner)) + name : name;
-    }
-
-    private static string Bare(TableSchema table) => Identifier(StringUtil.ToSingular(StringUtil.ToPascalCase(table.Name)));
-
-    // How many of a database's tables have each name, worked out once (Name asked every table each time: a database of
-    // 600 tables took minutes); a schema read again is a new collection.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<string, int>> BareNames =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<string, int>>();
+    /// the generated code uses (Task: TaskEntity, Guid: GuidEntity); and with a number when another table has that name
+    /// all the same (Foo_Bar next to FooBar: FooBar2). No two differ only in case: their files would be one on Windows.</summary>
+    public static string Entity(TableSchema table) => NamesOf(table).Entity;
 
     /// <summary>The DbSet: plural (Order: Orders; Task: Tasks).</summary>
-    public static string Set(TableSchema table) =>
-        Taken(StringUtil.ToPlural(Name(table))) ? StringUtil.ToPlural(Entity(table)) : StringUtil.ToPlural(Name(table));
+    public static string Set(TableSchema table) => NamesOf(table).Set;
 
     /// <summary>The entity's configuration class: OrderConfiguration, or OrderEntityConfiguration where a table's entity
     /// has that name (a ProductConfiguration table: Product's is ProductEntityConfiguration).</summary>
-    public static string Configuration(TableSchema table)
-    {
-        var entities = EntityNames.GetValue(table.Database.Tables, tables => new HashSet<string>(tables.Cast<TableSchema>().Select(Entity)));
-        string name = Entity(table) + "Configuration";
-        if (entities.Contains(name))
-            name = Entity(table) + "EntityConfiguration";
-        for (int i = 2; entities.Contains(name); i++)
-            name = Entity(table) + "Configuration" + i;
-        return name;
-    }
+    public static string Configuration(TableSchema table) => NamesOf(table).Configuration;
 
-    // The entities' names, worked out once for a database
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, HashSet<string>> EntityNames =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, HashSet<string>>();
+    private static (string Entity, string Set, string Configuration) NamesOf(TableSchema table) =>
+        TableNames.GetValue(table.Database.Tables, Allocate)[(table.Owner, table.Name)];
+
+    // The names of a database's tables, each once: worked out together, once for a database (a name depends on the other
+    // tables': asking them each time took minutes for 600 tables). A schema read again is a new collection.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Set, string Configuration)>> TableNames =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Set, string Configuration)>>();
+
+    private static Dictionary<(string, string), (string Entity, string Set, string Configuration)> Allocate(TableSchemaCollection tables)
+    {
+        // each table's name before Entity or a number goes after it: with its owner's where another owner has it too (by
+        // the tables themselves: two whose names differ only in case are equal, and PostgreSQL has them)
+        IEqualityComparer<TableSchema> itself = ReferenceEqualityComparer.Instance;
+        var bare = tables.Cast<TableSchema>().ToDictionary(t => t, t => Identifier(StringUtil.ToSingular(StringUtil.ToPascalCase(t.Name))), itself);
+        var shared = new HashSet<string>(bare.GroupBy(b => b.Value, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(b => b.Key.Owner).Distinct().Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
+        var names = bare.ToDictionary(b => b.Key, b => shared.Contains(b.Value) ? Identifier(StringUtil.ToPascalCase(b.Key.Owner)) + b.Value : b.Value, itself);
+        string Unique(HashSet<string> used, string name)
+        {
+            string unique = name;
+            for (int i = 2; !used.Add(unique); i++)
+                unique = name + i;
+            return unique;
+        }
+        var entities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entity = new Dictionary<TableSchema, string>(itself);
+        var set = new Dictionary<TableSchema, string>(itself);
+        // of two tables with one name, the one called that keeps it (FooBar, not Foo_Bar); then by their names, so that the
+        // same database always gives the same ones
+        foreach (var table in names.Keys.OrderBy(t => names[t] == bare[t] && !Taken(names[t]) ? 0 : 1).ThenBy(t => t.Name == names[t] ? 0 : 1)
+            .ThenBy(t => t.Owner, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal))
+        {
+            string name = names[table];
+            entity[table] = Unique(entities, Taken(name) ? name + "Entity" : name);
+            string plural = StringUtil.ToPlural(name);
+            set[table] = Unique(sets, Taken(plural) ? StringUtil.ToPlural(entity[table]) : plural);
+        }
+        var used = new HashSet<string>(entities, StringComparer.OrdinalIgnoreCase);
+        return names.Keys.ToDictionary(t => (t.Owner, t.Name), t =>
+        {
+            string configuration = entity[t] + "Configuration";
+            if (used.Contains(configuration))
+                configuration = entity[t] + "EntityConfiguration";
+            return (entity[t], set[t], Unique(used, configuration));
+        });
+    }
 
     // The types an entity's name mustn't be: in its own namespace it would hide one the generated code uses there
     // (Task: async Task), and elsewhere it would be ambiguous with one a file imports (Guid, with ImplicitUsings).
@@ -141,8 +157,14 @@ public static class Names
     /// model would fail, so the entity leaves it out (EF Core's scaffolding does too).</summary>
     public static List<ColumnSchema> Columns(TableSchema table) => table.Columns.Cast<ColumnSchema>().Where(Mapped).ToList();
 
-    /// <summary>Whether a column has a .NET type, so a property (see Columns).</summary>
-    public static bool Mapped(ColumnSchema column) => column.GetClrType(TypeMapping.Modern) != typeof(object);
+    /// <summary>Whether a column has a .NET type, so a property (see Columns). A temporal table's period columns have none:
+    /// EF Core takes them as shadow properties only.</summary>
+    public static bool Mapped(ColumnSchema column) => column.GetClrType(TypeMapping.Modern) != typeof(object) && !IsPeriod(column);
+
+    /// <summary>Why a column has no property, for a comment where it would be.</summary>
+    public static string Unmapped(ColumnSchema column) => IsPeriod(column)
+        ? "a period column, which the database sets; EF.Property<DateTime>(e, \"" + column.Name + "\") reads it in a query"
+        : "no .NET type, so EF Core can't map it; map it in a partial class of your own";
 
     // What a class has already, or a record (DTOs): a column of one's name (Equals) gets Value after it, as one of the
     // class's own name does (a record's second Equals is CS0102; a class's hides object's)
@@ -150,46 +172,83 @@ public static class Names
         { "Equals", "GetHashCode", "GetType", "ToString", "Finalize", "MemberwiseClone", "EqualityContract", "PrintMembers", "Deconstruct" };
 
     /// <summary>A column's property: its name in Pascal case (order_id: OrderId), not the class's own name nor one it
-    /// has already (Equals: EqualsValue), and once.</summary>
-    public static string Property(ColumnSchema column)
+    /// has already (Equals: EqualsValue), and once, in any case (Id next to ID is Id2: in JSON both would be id).</summary>
+    public static string Property(ColumnSchema column) => PropertyNames.GetValue(column.Table.Columns, columns =>
     {
-        var names = new Dictionary<ColumnSchema, string>();
-        var taken = new HashSet<string>(Inherited) { Entity(column.Table) };
-        foreach (ColumnSchema c in column.Table.Columns)
+        var names = new Dictionary<string, string>();
+        var own = new HashSet<string>(Inherited) { Entity(column.Table) };
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ColumnSchema c in columns)
         {
             string name = Identifier(StringUtil.ToPascalCase(c.Name));
-            if (taken.Contains(name))
+            if (own.Contains(name))
                 name += "Value";
-            for (int i = 2; taken.Contains(name); i++)
+            for (int i = 2; !taken.Add(name); i++)
                 name = Identifier(StringUtil.ToPascalCase(c.Name)) + i;
-            taken.Add(name);
-            names[c] = name;
+            names[c.Name] = name;
         }
-        return names[column];
-    }
+        return names;
+    })[column.Name];
+
+    // A table's properties' names, worked out once
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>> PropertyNames =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>>();
 
     /// <summary>
     /// The property's C# type: the column's (GetCSharpTypeName), except that a foreign key's column has the type of the
-    /// key it refers to (an SQLite integer key is a long; the column referring to it may say int).
+    /// key it refers to (an SQLite integer key is a long; the column referring to it may say int), and that key's of the
+    /// one it refers to in turn.
     /// </summary>
     public static string Type(ColumnSchema column)
+    {
+        var source = Source(column);
+        if (source == column)
+            return column.GetCSharpTypeName();
+        string referenced = source.GetCSharpTypeName().TrimEnd('?');
+        return column.AllowDBNull ? referenced + "?" : referenced;
+    }
+
+    /// <summary>The property's .NET type, not nullable (Type's).</summary>
+    public static Type ClrType(ColumnSchema column) => Source(column).GetClrType(TypeMapping.Modern);
+
+    // The column at the end of a foreign key's chain, whose type the ones that refer to it have. Keys that refer to each
+    // other have no end: the widest of their numbers is every one's.
+    private static ColumnSchema Source(ColumnSchema column)
+    {
+        var path = new List<ColumnSchema> { column };
+        while (true)
+        {
+            var next = Referenced(path[path.Count - 1]);
+            if (next == null)
+                return path[path.Count - 1];
+            int seen = path.FindIndex(c => Same(c, next));
+            if (seen >= 0)
+                return path.Skip(seen).OrderByDescending(c => Array.IndexOf(Widths, c.GetClrType(TypeMapping.Modern)))
+                    .ThenBy(c => c.Table.FullName + "." + c.Name, StringComparer.Ordinal).First();
+            path.Add(next);
+        }
+    }
+
+    private static readonly Type[] Widths = { typeof(byte), typeof(short), typeof(int), typeof(long), typeof(decimal) };
+
+    // The column a foreign key's column refers to (not itself: a composite key to its own table has a tenant's), or null
+    private static ColumnSchema Referenced(ColumnSchema column)
     {
         foreach (TableKeySchema key in column.Table.ForeignKeys)
         {
             int index = key.ForeignKeyMemberColumns.IndexOf(column);
-            if (index >= 0 && index < key.PrimaryKeyMemberColumns.Count)
-            {
-                string referenced = key.PrimaryKeyMemberColumns[index].Column.GetCSharpTypeName().TrimEnd('?');
-                return column.AllowDBNull ? referenced + "?" : referenced;
-            }
+            if (index >= 0 && index < key.PrimaryKeyMemberColumns.Count && !Same(key.PrimaryKeyMemberColumns[index].Column, column))
+                return key.PrimaryKeyMemberColumns[index].Column;
         }
-        return column.GetCSharpTypeName();
+        return null;
     }
+
+    private static bool Same(ColumnSchema a, ColumnSchema b) => a.Name == b.Name && a.Table.Name == b.Table.Name && a.Table.Owner == b.Table.Owner;
 
     /// <summary>"required " for a column a new row must set: one that can't be null and has no default of .NET's
     /// (a string; a number is 0 until set).</summary>
     public static string Required(ColumnSchema column) =>
-        !column.AllowDBNull && !Type(column).EndsWith("?") && !column.GetClrType(TypeMapping.Modern).IsValueType ? "required " : "";
+        !column.AllowDBNull && !Type(column).EndsWith("?") && !ClrType(column).IsValueType ? "required " : "";
 
     /// <summary>A table's primary key columns, in the table's column order: a provider may give them in another (the
     /// PostgreSQL providers give them by name), and a composite foreign key's columns have to match the key's order.</summary>
@@ -209,15 +268,18 @@ public static class Names
         Related(key) && !Excluded(key.ForeignKeyTable, exclude) && !Excluded(key.PrimaryKeyTable, exclude);
 
     /// <summary>A foreign key's navigation, on its table: the table it refers to, unless a column or another navigation
-    /// has that name. A key of a table to itself is named for its column, as EF Core's scaffolding names it: ParentId's
-    /// is Parent, and ReferredBy's ReferredByNavigation (the column has that name).</summary>
+    /// has that name. A key of a table to itself, and one of several to the same table, is named for its column, as EF
+    /// Core's scaffolding names it: ParentId's is Parent, and AssignedTo's AssignedToNavigation (the column has that
+    /// name).</summary>
     public static string Navigation(TableKeySchema key) => Navigation(key, "");
 
     /// <summary>A foreign key's navigation, with tables excluded (which have none).</summary>
     public static string Navigation(TableKeySchema key, string exclude) => Navigations(key.ForeignKeyTable, exclude)[(key, false)];
 
-    /// <summary>The navigation back, on the table referred to: the referring table's set (LineItems), unless taken; for a
-    /// key of a table to itself, Inverse and its navigation (InverseParent), as EF Core's scaffolding names it.</summary>
+    /// <summary>The navigation back, on the table referred to: the referring table's set (LineItems), or its entity where
+    /// a row has one at most (CustomerProfile), unless taken; for one of several keys of a table to this one, with its
+    /// navigation (TicketAssignedToNavigations); for a key of a table to itself, Inverse and its navigation
+    /// (InverseParent), as EF Core's scaffolding names it.</summary>
     public static string Inverse(TableKeySchema key) => Inverse(key, "");
 
     /// <summary>The navigation back, with tables excluded (which have none).</summary>
@@ -227,34 +289,98 @@ public static class Names
     // the table to itself has both), each once.
     private static Dictionary<(TableKeySchema Key, bool Back), string> Navigations(TableSchema table, string exclude)
     {
-        var taken = new HashSet<string>(table.Columns.Cast<ColumnSchema>().Select(Property)) { Entity(table) };
-        var names = new Dictionary<(TableKeySchema, bool), string>();
-        string Unique(string name, TableKeySchema key)
+        var tables = NavigationNames.GetValue(table.Database.Tables, _ => new Dictionary<(string, string, string), Dictionary<(TableKeySchema, bool), string>>());
+        var at = (table.Owner, table.Name, exclude ?? "");
+        lock (tables)
         {
-            if (!taken.Contains(name))
-                return name;
-            if (!taken.Contains(name + "Navigation"))
-                return name + "Navigation"; // as EF Core's scaffolding names it
-            string by = name + "By" + string.Concat(key.ForeignKeyMemberColumns.Select(c => Identifier(StringUtil.ToPascalCase(c.Name))));
-            for (int i = 2; taken.Contains(by); i++)
-                by = name + i;
-            return by;
+            if (tables.TryGetValue(at, out var known))
+                return known;
+            var taken = new HashSet<string>(table.Columns.Cast<ColumnSchema>().Select(Property)) { Entity(table) };
+            var names = Forward(table, exclude, taken);
+            foreach (TableKeySchema key in ReferencesTo(table, exclude))
+                taken.Add(names[(key, true)] = Free(taken, SelfReference(key) ? "Inverse" + names[(key, false)] : Back(key, exclude), key));
+            return tables[at] = names;
         }
+    }
+
+    private static Dictionary<(TableKeySchema Key, bool Back), string> Forward(TableSchema table, string exclude, HashSet<string> taken)
+    {
+        var names = new Dictionary<(TableKeySchema, bool), string>();
         foreach (TableKeySchema key in table.ForeignKeys.Cast<TableKeySchema>().Where(k => Related(k, exclude)))
-            taken.Add(names[(key, false)] = Unique(SelfReference(key) ? ColumnsName(key) ?? Entity(key.PrimaryKeyTable) : Entity(key.PrimaryKeyTable), key));
-        foreach (TableKeySchema key in ReferencesTo(table, exclude))
-            taken.Add(names[(key, true)] = Unique(SelfReference(key) ? "Inverse" + names[(key, false)] : Set(key.ForeignKeyTable), key));
+            taken.Add(names[(key, false)] = Free(taken, SelfReference(key) || Several(key, exclude) ? ColumnsName(key) ?? Entity(key.PrimaryKeyTable) : Entity(key.PrimaryKeyTable), key));
         return names;
     }
 
+    private static string Back(TableKeySchema key, string exclude)
+    {
+        var table = key.ForeignKeyTable;
+        string name = Several(key, exclude)
+            ? Entity(table) + Forward(table, exclude, new HashSet<string>(table.Columns.Cast<ColumnSchema>().Select(Property)) { Entity(table) })[(key, false)]
+            : null;
+        return OneToOne(key) ? name ?? Entity(table) : name == null ? Set(table) : StringUtil.ToPlural(name);
+    }
+
+    private static string Free(HashSet<string> taken, string name, TableKeySchema key)
+    {
+        if (!taken.Contains(name))
+            return name;
+        if (!taken.Contains(name + "Navigation"))
+            return name + "Navigation"; // as EF Core's scaffolding names it
+        string by = name + "By" + string.Concat(key.ForeignKeyMemberColumns.Select(c => Identifier(StringUtil.ToPascalCase(c.Name))));
+        for (int i = 2; taken.Contains(by); i++)
+            by = name + i;
+        return by;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string, string), Dictionary<(TableKeySchema, bool), string>>> NavigationNames =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string, string), Dictionary<(TableKeySchema, bool), string>>>();
+
+    // Whether a table has another key to the table this one refers to (and that is a relationship)
+    private static bool Several(TableKeySchema key, string exclude) => !SelfReference(key) && OthersToo(key).Any(k => Related(k, exclude));
+
+    private static IEnumerable<TableKeySchema> OthersToo(TableKeySchema key) =>
+        key.ForeignKeyTable.ForeignKeys.Cast<TableKeySchema>().Where(k => k.Name != key.Name && Same(k.PrimaryKeyTable, key.PrimaryKeyTable));
+
+    private static bool Same(TableSchema a, TableSchema b) => a.Name == b.Name && a.Owner == b.Owner;
+
+    /// <summary>Whether a row referred to by a foreign key has one row referring to it at most: the key's columns are its
+    /// table's primary key, or unique.</summary>
+    public static bool OneToOne(TableKeySchema key)
+    {
+        var columns = new HashSet<string>(key.ForeignKeyMemberColumns.Select(c => c.Name));
+        return key.ForeignKeyTable.HasPrimaryKey && columns.SetEquals(key.ForeignKeyTable.PrimaryKey.MemberColumns.Select(c => c.Name)) ||
+            key.ForeignKeyTable.Indexes.Cast<IndexSchema>().Any(i => i.IsUnique && columns.SetEquals(IndexColumns(i).Select(c => c.Name)) &&
+                Flag(i, "CS_HasExpressions") != true && AllRows(Text(i, "CS_FilterDefinition")));
+    }
+
+    // Whether an index's filter leaves out only rows without a value: ([Email] IS NOT NULL)
+    private static bool AllRows(string filter) =>
+        filter.Length == 0 || Regex.IsMatch(filter, @"^[\s(]*[\[""`]?[^\s()=<>]+[\]""`]?\s+IS\s+NOT\s+NULL[\s)]*$", RegexOptions.IgnoreCase);
+
+    /// <summary>Whether a column is part of a unique key, not the primary key, that another table's foreign key refers to:
+    /// EF Core takes it as an alternate key, which can't be changed once a row has it.</summary>
+    public static bool AlternateKey(ColumnSchema column, string exclude) =>
+        ReferencesTo(column.Table, exclude).Any(k => !RefersToPrimaryKey(k) && k.PrimaryKeyMemberColumns.Any(c => c.Name == column.Name));
+
+    /// <summary>What deleting a row does to those that refer to it, where EF Core would do something else on its own: it
+    /// deletes them when they need it, and the database may not (ClientSetNull), or the other way round.</summary>
+    public static string OnDelete(TableKeySchema key)
+    {
+        bool? cascades = Flag(key, "CS_CascadeDelete");
+        bool required = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().All(c => !c.AllowDBNull);
+        return cascades == true && !required ? "Cascade" : cascades == false && required ? "ClientSetNull" : null;
+    }
+
     private static bool SelfReference(TableKeySchema key) =>
-        key.ForeignKeyTable.Owner == key.PrimaryKeyTable.Owner && key.ForeignKeyTable.Name == key.PrimaryKeyTable.Name;
+        Same(key.ForeignKeyTable, key.PrimaryKeyTable);
 
     // A key's navigation by its columns, as EF Core's scaffolding has it: their properties' common start, without an Id
-    // (or Guid) at its end (ParentId: Parent; ReferredBy: ReferredBy); null where they have none.
+    // (or Guid) at its end (ParentId: Parent; ReferredBy: ReferredBy); null where they have none. A column that every key
+    // to the table has (a tenant's) doesn't tell them apart, so it's left out.
     private static string ColumnsName(TableKeySchema key)
     {
-        var properties = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().Select(c => Property(key.ForeignKeyTable.Columns[c.Name])).ToList();
+        var own = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().Where(c => !OthersToo(key).Any(k => k.ForeignKeyMemberColumns.Any(o => o.Name == c.Name))).ToList();
+        var properties = (own.Count > 0 ? own : key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>()).Select(c => Property(key.ForeignKeyTable.Columns[c.Name])).ToList();
         string name = properties[0];
         foreach (string property in properties.Skip(1))
         {
@@ -299,27 +425,129 @@ public static class Names
     /// <summary>The key a table's rows are identified by (none: the entity has no key).</summary>
     public static bool HasKey(TableSchema table) => table.HasPrimaryKey;
 
-    /// <summary>A single integer key the database doesn't number itself: EF Core would otherwise leave it to it.</summary>
+    /// <summary>A single integer key the database doesn't number itself, nor has a default for (a sequence's next value):
+    /// EF Core would otherwise leave it to it.</summary>
     public static bool NumberedByTheApplication(ColumnSchema column) =>
-        column.Table.HasPrimaryKey && column.Table.PrimaryKey.MemberColumns.Count == 1 && column.IsPrimaryKeyMember &&
-        column.GetClrType(TypeMapping.Modern) is var type && (type == typeof(int) || type == typeof(long) || type == typeof(short)) &&
-        bool.TryParse(System.Convert.ToString(column.ExtendedProperties["CS_IsIdentity"]?.Value), out bool identity) && !identity;
+        SingleKey(column) && Integers.Contains(ClrType(column)) && Flag(column, "CS_IsIdentity") == false && !HasDefault(column);
+
+    /// <summary>A column the database numbers that EF Core has to be told of: it knows by itself only of a single integer
+    /// key, not of a decimal one (numeric(18,0) IDENTITY, Oracle's NUMBER), one of several, or a column that's no key.</summary>
+    public static bool NumberedByTheDatabase(ColumnSchema column) =>
+        Flag(column, "CS_IsIdentity") == true && !(SingleKey(column) && Integers.Contains(ClrType(column)));
+
+    /// <summary>Whether the database gives a new row's column its value when the row has none: it numbers it, or has a
+    /// default for it.</summary>
+    public static bool HasDefault(ColumnSchema column) =>
+        Flag(column, "CS_IsIdentity") == true || Text(column, "CS_Default").Trim().Length > 0 ||
+        Dialect(column.Table.Database) == "MySQL" && Flag(column, "CS_ColumnDefaultIsNull") == false;
+
+    private static bool SingleKey(ColumnSchema column) =>
+        column.Table.HasPrimaryKey && column.Table.PrimaryKey.MemberColumns.Count == 1 && column.IsPrimaryKeyMember;
+
+    private static readonly Type[] Integers = { typeof(int), typeof(long), typeof(short), typeof(byte), typeof(uint), typeof(ulong), typeof(ushort), typeof(sbyte) };
 
     /// <summary>A SQL Server rowversion: EF Core checks it for concurrency.</summary>
     public static bool IsRowVersion(ColumnSchema column) =>
         (column.NativeType == "timestamp" || column.NativeType == "rowversion") && column.GetClrType(TypeMapping.Modern) == typeof(byte[]);
 
-    /// <summary>A computed column: the database works it out, and EF Core never writes it.</summary>
-    public static bool IsComputed(ColumnSchema column) =>
-        bool.TryParse(System.Convert.ToString(column.ExtendedProperties["CS_IsComputed"]?.Value), out bool computed) && computed;
+    /// <summary>A computed column, or one the database always sets (GENERATED ALWAYS AS ROW START): EF Core never writes
+    /// it.</summary>
+    public static bool IsComputed(ColumnSchema column) => Flag(column, "CS_IsComputed") == true || Flag(column, "CS_IsGeneratedAlways") == true;
+
+    /// <summary>A SQL Server system-versioned temporal table: IsTemporal, with its history table and period.</summary>
+    public static bool IsTemporal(TableSchema table) => Flag(table, "CS_IsTemporal") == true && table.Columns.Cast<ColumnSchema>().Count(c => Flag(c, "CS_IsGeneratedAlways") == true) == 2;
+
+    /// <summary>A temporal table's period, its start and its end.</summary>
+    public static List<ColumnSchema> Period(TableSchema table) => table.Columns.Cast<ColumnSchema>().Where(IsPeriod).ToList();
+
+    private static bool IsPeriod(ColumnSchema column) => Flag(column, "CS_IsGeneratedAlways") == true && IsTemporal(column.Table);
+
+    /// <summary>A temporal table's history table's schema and name (dbo.ProductHistory), or nulls.</summary>
+    public static (string Schema, string Name) History(TableSchema table)
+    {
+        string name = Text(table, "CS_HistoryTable").Replace("[", "").Replace("]", "");
+        int dot = name.IndexOf('.');
+        return name.Length == 0 ? (null, null) : dot < 0 ? (null, name) : (name.Substring(0, dot), name.Substring(dot + 1));
+    }
+
+    /// <summary>A table's triggers: SQL Server takes no OUTPUT on a table with one, so EF Core has to be told (HasTrigger),
+    /// or every save fails.</summary>
+    public static string[] Triggers(TableSchema table) =>
+        Text(table, "CS_Triggers").Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
+
+    /// <summary>The indexes and unique constraints EF Core can have, but the primary key's: not one of expressions, nor of
+    /// a column without a property, nor full-text and spatial ones.</summary>
+    public static List<IndexSchema> Indexes(TableSchema table) => table.Indexes.Cast<IndexSchema>()
+        .Where(i => !i.IsPrimaryKey && Flag(i, "CS_HasExpressions") != true && Flag(i, "CS_IsStatistics") != true && Flag(i, "CS_IsHypothetical") != true &&
+            Regex.IsMatch(Text(i, "CS_IndexType"), "^(btree|normal|)$", RegexOptions.IgnoreCase) &&
+            IndexColumns(i).Count > 0 && IndexColumns(i).All(c => table.Columns[c.Name] != null && Mapped(table.Columns[c.Name])))
+        .GroupBy(i => i.Name).Select(g => g.First()).ToList();
+
+    /// <summary>An index's columns, without those it only includes.</summary>
+    public static List<MemberColumnSchema> IndexColumns(IndexSchema index)
+    {
+        var included = Text(index, "CS_IncludedColumns").Split(',').Select(c => c.Trim()).ToList();
+        return index.MemberColumns.Cast<MemberColumnSchema>().Where(c => !included.Contains(c.Name)).ToList();
+    }
+
+    /// <summary>HasIndex and what an index has more: unique, some columns descending, a filter.</summary>
+    public static string Index(IndexSchema index, TableSchema table)
+    {
+        var columns = IndexColumns(index);
+        var descending = columns.Select(c => Flag(c, "CS_IsDescending") == true).ToList();
+        string filter = Text(index, "CS_FilterDefinition");
+        // SQLite names a unique constraint's index itself (sqlite_autoindex_Users_1), a name no one else can give one
+        bool named = !string.IsNullOrEmpty(index.Name) && !index.Name.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase);
+        return "HasIndex(e => " + Members("e", table, columns) + (named ? ", " + CSharpString(index.Name) : "") + ")" +
+            (index.IsUnique ? ".IsUnique()" : "") +
+            (!descending.Contains(true) ? "" : !descending.Contains(false) ? ".IsDescending()" : ".IsDescending(" + string.Join(", ", descending.Select(d => d ? "true" : "false")) + ")") +
+            (filter.Length > 0 ? ".HasFilter(" + CSharpString(filter) + ")" : "");
+    }
+
+    /// <summary>What a column's type has that its property's doesn't: a string's length (and that it's of a fixed length,
+    /// or not Unicode, which an index on it needs to be used), and a decimal's precision, without which SQL Server's
+    /// provider rounds to two decimals.</summary>
+    public static List<string> Facets(ColumnSchema column)
+    {
+        var facets = new List<string>();
+        var type = ClrType(column);
+        string native = (column.NativeType ?? "").ToLowerInvariant();
+        bool characters = type == typeof(string) && native.Contains("char"), bytes = type == typeof(byte[]) && (native.Contains("binary") || native == "raw");
+        if ((characters || bytes) && column.Size > 0)
+            facets.Add("HasMaxLength(" + column.Size.ToString(CultureInfo.InvariantCulture) + ")");
+        if (Dialect(column.Table.Database) == "SqlServer" && characters && !native.StartsWith("n"))
+            facets.Add("IsUnicode(false)");
+        if (characters && (native == "char" || native == "nchar" || native == "character" || native == "bpchar") || bytes && native == "binary")
+            facets.Add("IsFixedLength()");
+        if (type == typeof(decimal) && !native.Contains("money") && Dialect(column.Table.Database) != "SQLite" && column.Precision > 0 && column.Scale >= 0 && column.Scale <= column.Precision)
+            facets.Add("HasPrecision(" + column.Precision + ", " + column.Scale + ")");
+        return facets;
+    }
+
+    /// <summary>A name's or a description's text in an XML comment, on one line.</summary>
+    public static string Comment(string text) =>
+        Regex.Replace(text ?? "", @"\s+", " ").Trim().Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+
+    /// <summary>An entity's summary: its table's description, and the table.</summary>
+    public static string Summary(TableSchema table)
+    {
+        string description = Comment(table.Description);
+        return (description.Length == 0 ? "" : description + (".!?".Contains(description[description.Length - 1]) ? " " : ". ")) + "A row of " + Comment(table.Name) + ".";
+    }
 
     /// <summary>A column type EF Core has to be told, where its provider's own for the property's type isn't the column's:
-    /// json and jsonb (a string would be sent as text); and PostgreSQL's timestamp (Npgsql's DateTime is timestamptz),
+    /// json and jsonb (a string would be sent as text); money, SQL Server's datetime (a datetime2 isn't equal to one, so
+    /// a key of it isn't found), text and xml; and PostgreSQL's timestamp (Npgsql's DateTime is timestamptz),
     /// bit(n) (a bool is boolean, a BitArray bit varying) and an enum or another type of its own (a string is text).</summary>
     public static string ColumnType(ColumnSchema column)
     {
         if (column.NativeType == "json" || column.NativeType == "jsonb")
             return column.NativeType;
+        string native = (column.NativeType ?? "").ToLowerInvariant();
+        if ((native == "money" || native == "smallmoney") && ClrType(column) == typeof(decimal))
+            return native;
+        if (Dialect(column.Table.Database) == "SqlServer" && (native == "datetime" || native == "smalldatetime" || native == "text" || native == "ntext" || native == "xml" || native == "image"))
+            return native;
         if (Dialect(column.Table.Database) != "PostgreSQL")
             return null;
         var type = column.GetClrType(TypeMapping.Modern);
@@ -398,7 +626,7 @@ public static class Names
         bool none = text.Length == 0 && !(value && Flag(column, "CS_ColumnDefaultIsNull") == false);
         if (none || IsRowVersion(column) || IsComputed(column) || Flag(column, "CS_IsIdentity") == true)
             return settings;
-        var type = column.GetClrType(TypeMapping.Modern);
+        var type = ClrType(column); // the property's: a foreign key's column has its key's
         var (literal, clrDefault) = DefaultLiteral(value ? text : Unwrap(text), type, value);
         if (literal == null)
             settings.Add("HasDefaultValueSql(" + CSharpString(value ? "'" + text.Replace("'", "''") + "'" : text) + ")");
@@ -411,8 +639,12 @@ public static class Names
         return settings;
     }
 
-    private static bool? Flag(ColumnSchema column, string name) =>
-        bool.TryParse(System.Convert.ToString(column.ExtendedProperties[name]?.Value), out bool flag) ? flag : null;
+    // An extended property that's true or false, or null where the provider gives none; and one that's text, or ""
+    private static bool? Flag(SchemaObjectBase item, string name) =>
+        bool.TryParse(System.Convert.ToString(item.ExtendedProperties[name]?.Value), out bool flag) ? flag : null;
+
+    private static string Text(SchemaObjectBase item, string name) =>
+        System.Convert.ToString(item.ExtendedProperties[name]?.Value, CultureInfo.InvariantCulture) ?? "";
 
     // A default without the parentheses SQL Server keeps around it: ((0)), (N'x'), (getdate())
     private static string Unwrap(string text)

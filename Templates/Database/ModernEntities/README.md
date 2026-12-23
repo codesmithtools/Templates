@@ -7,12 +7,19 @@ Databases: any `cs` reads (SQL Server, SQLite, PostgreSQL, MySQL, Oracle, and SQ
 Core's, for its provider for that database (`UseSqlServer`, `UseNpgsql`, `UseMySQL`, `UseOracle`, `UseSqlite`).
 
 - Entities are `partial` classes with `get; set;` properties: nullable reference types, `required` where a row must
-  set a value, a navigation to each row a foreign key refers to, and a collection of the rows that refer to it.
+  set a value, a navigation to each row a foreign key refers to, and a collection of the rows that refer to it (or one
+  navigation, where a row can have one at most: the foreign key is its table's key, or unique). A table's and its
+  columns' descriptions are the comments.
 - Names are .NET's: `order_id` is `OrderId` (with `HasColumnName("order_id")`), `Orders` is `Order` in a `DbSet` named
   `Orders`, and a table name that two schemas have gets its schema in front. A table named like a type the generated
-  code uses (`Task`, `Guid`, `File`, `Type`) gets `Entity` after it: `TaskEntity`, in a `DbSet` named `Tasks`.
+  code uses (`Task`, `Guid`, `File`, `Type`) gets `Entity` after it: `TaskEntity`, in a `DbSet` named `Tasks`. Two
+  tables whose names come out the same get a number (`FooBar` next to `Foo_Bar`: `FooBar` and `FooBar2`), always the
+  same table the same one.
+- Several keys to one table are named for their columns, both ways: `CreatedById`'s navigation is `CreatedBy` and the
+  rows that refer back `TicketCreatedBies`; `AssignedTo`, whose column has the name, is `AssignedToNavigation` and
+  `TicketAssignedToNavigations`.
 - A foreign key's property has the type of the key it refers to (an SQLite `integer` key is a `long`, and so are the
-  columns that refer to it).
+  columns that refer to it), to the end of the chain where that key refers to another.
 - A column with no .NET type (SQL Server's `geography`, `geometry`, `hierarchyid` or `sql_variant`, PostgreSQL's `point`
   or a range) has no property, but a comment where it would be: EF Core can't map an `object`, and the whole model
   would fail (its scaffolding leaves such columns out too). Map one in a partial class of your own (with
@@ -20,7 +27,16 @@ Core's, for its provider for that database (`UseSqlServer`, `UseNpgsql`, `UseMyS
 - Each entity's configuration (an `IEntityTypeConfiguration<T>`) maps it to its table (with its schema, unless it's
   the database's default), its key (composite keys too, in the table's column order; `HasNoKey` without one), its relationships
   (`HasPrincipalKey` for one to a unique key that isn't the primary key), a key the application numbers
-  (`ValueGeneratedNever`), a rowversion and a `jsonb` column. The context applies them all.
+  (`ValueGeneratedNever`), its indexes and unique constraints, a rowversion and a `jsonb` column. The context applies
+  them all.
+- What a value needs to be kept as it is: a decimal's precision (`HasPrecision(18, 4)`; EF Core would round to two
+  places), `money`, a string's length, and whether it's Unicode or of a fixed length.
+- A key the database gives (an identity of any type, a sequence's next value, `newsequentialid()`) is left to it.
+- Deleting a row whose key the database doesn't cascade (`NO ACTION`) is refused while rows refer to it: EF Core on its
+  own would delete those too, where they can't be without it. What the database cascades, EF Core cascades.
+- SQL Server's triggers (`HasTrigger`: without it every save to such a table fails) and temporal tables (`IsTemporal`:
+  `TemporalAsOf` and the rest work; the period's columns are shadow properties, `EF.Property<DateTime>(e, "ValidFrom")`,
+  and the history table has no entity of its own). They're known where the schema has them: a database or a snapshot.
 - What a database's EF Core provider can't take as it is, the configuration maps, as EF Core's scaffolding does:
   - PostgreSQL: `timestamp` (Npgsql's `DateTime` is `timestamptz`), `bit(n)` and an enum get their column types. An
     enum is a `string` whose parameters get its type (`StoreTypeStringMapping`, in the context's file). `timestamptz`
