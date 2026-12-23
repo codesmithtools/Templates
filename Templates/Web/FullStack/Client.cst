@@ -69,10 +69,14 @@ export const <%= create %>Schema = z.object({
 });
 export type <%= create %> = z.infer<typeof <%= create %>Schema>;
 
-/** Changes to a row of <%= table.Name %>: everything but its key. */
+/** Changes to a row of <%= table.Name %>: everything but its key. What may be null is left as it is where it isn't sent
+ * (null clears it).<% if (Web.RowVersion(table) != null) { %> With the row's <%= Web.Json(Web.RowVersion(table)) %>, a row someone else has changed since is refused (409).<% } %> */
 export const <%= update %>Schema = z.object({
 <% foreach (ColumnSchema column in Web.Updates(table)) { %>
-  <%= Web.Json(column) %>: <%= Web.Zod(column, true) %>,
+  <%= Web.Json(column) %>: <%= Web.Zod(column, true, false, Exclude) %>,
+<% } %>
+<% if (Web.RowVersion(table) is ColumnSchema version) { %>
+  <%= Web.Json(version) %>: <%= Web.Zod(version, true) %>,
 <% } %>
 });
 export type <%= update %> = z.infer<typeof <%= update %>Schema>;
@@ -80,8 +84,8 @@ export type <%= update %> = z.infer<typeof <%= update %>Schema>;
 <% } %>
 
 /** A problem the API describes (RFC 9457): what went wrong, and for a request that isn't valid, what's wrong with
- * each of its fields. A save the database refused (409) says why (refusal: unique, reference, referenced or other), and
- * in Development the database's own message. */
+ * each of its fields. A save the database refused (409, or 400 for a value it doesn't take) says why (refusal: unique,
+ * reference, referenced, changed, value or other), and in Development the database's own message. */
 export const <%= problem %>Schema = z.object({
   type: z.string().optional(),
   title: z.string().optional(),

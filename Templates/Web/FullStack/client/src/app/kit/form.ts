@@ -191,16 +191,25 @@ export function checkField(field: Field, value: FormValue, creating = false): st
   }
 }
 
-/** The fields a form edits: a new row's (not what the database fills in), or a row's changes (not its key either). */
+/** The fields a form edits: a new row's (not what the database fills in), or a row's changes (not its key either, nor
+ * what's fixed once the row's made). */
 export function formFields(table: Table, editing: boolean): Field[] {
-  return table.fields.filter((field) => !field.generated && !(editing && field.key));
+  return table.fields.filter((field) => !field.generated && !(editing && (field.key || field.fixed)));
 }
 
-/** The form's request, and what's wrong with it: each field's check, then the request's schema. */
-export function buildRequest(table: Table, editing: boolean, values: Record<string, FormValue>): { request?: Row; errors: Record<string, string> } {
+/** The form's request, and what's wrong with it: each field's check, then the request's schema. A row's changes start
+ * from the row and the values it gave the form: a field that hasn't changed is sent as the row has it (the form's time
+ * has no seconds), with the row's version. */
+export function buildRequest(table: Table, values: Record<string, FormValue>, from?: { row: Row; values: Record<string, FormValue> }): { request?: Row; errors: Record<string, string> } {
+  const editing = from !== undefined;
   const errors: Record<string, string> = {};
   const request: Row = {};
+  if (from && table.version) request[table.version] = from.row[table.version];
   for (const field of formFields(table, editing)) {
+    if (from && sameValue(values[field.name], from.values[field.name])) {
+      request[field.name] = from.row[field.name];
+      continue;
+    }
     const problem = checkField(field, values[field.name] ?? null, !editing);
     if (problem) errors[field.name] = problem;
     const value = fromFormValue(field, values[field.name] ?? null, !editing);

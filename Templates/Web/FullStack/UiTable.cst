@@ -45,6 +45,9 @@ export const <%= variable %> = kit.defineTable<<%= types %>>({
 <% } %>
   icon: <%= Ui.Ts(Ui.Icon(Table)) %>,
   key: <%= Ui.Ts(key.Select(Web.Json)) %>,
+<% if (keyed && Web.RowVersion(Table) != null) { %>
+  version: <%= Ui.Ts(Web.Json(Web.RowVersion(Table))) %>,
+<% } %>
   display: <%= Ui.Ts(Ui.Display(Table).Select(Web.Json)) %>,
   columns: <%= Ui.Ts(Ui.Columns(Table).Select(Web.Json)) %>,
   search: <%= (Web.Searches(Table).Count > 0 || key.Any(Web.NumberKey)) ? "true" : "false" %>,
@@ -67,11 +70,12 @@ export const <%= variable %> = kit.defineTable<<%= types %>>({
        if (keyed && Web.Optional(column)) parts.Add("defaulted: true");
        if (column.IsPrimaryKeyMember) parts.Add("key: true");
        if (Web.Generated(column)) parts.Add("generated: true");
-       if (Web.Validation(column) != null) parts.Add("maxLength: " + column.Size);
+       if (keyed && Web.Fixed(column, Exclude)) parts.Add("fixed: true");
+       if (Web.Limited(column)) parts.Add("maxLength: " + column.Size);
        if (Web.BitString(column) != null && Web.BitLength(column) > 0) parts.Add((Web.BitExact(column) ? "minLength: " + Web.BitLength(column) + ", " : "") + "maxLength: " + Web.BitLength(column));
        if (Ui.Zoned(column)) parts.Add("zoned: true");
        if (Ui.Kind(column) == "integer") { var range = Ui.Range(column); parts.Add("min: " + range.Min); parts.Add("max: " + range.Max); }
-       if (Ui.Exact(column)) { parts.Add("precision: " + column.Precision); parts.Add("scale: " + column.Scale); }
+       if (Web.Exact(column)) { parts.Add("precision: " + column.Precision); parts.Add("scale: " + column.Scale); }
        if (Ui.Default(column) != null) parts.Add("default: " + Ui.Default(column));
        if (Web.Sortable(column)) parts.Add("sortable: true");
        if (filters.Contains(column)) parts.Add("filter: " + Ui.Ts(Web.Filter(column)));

@@ -41,11 +41,13 @@ public static class Ui
         return NameWords.Label(column);
     }
 
+    // a name's letters and digits, in lower case: Full Name and full_name are fullname
+    private static string Plain(string name) => Regex.Replace(name ?? "", "[^A-Za-z0-9]", "").ToLowerInvariant();
+
     // Whether a foreign key's column is named for the table it refers to: as the column it refers to (ProductId), or
     // the table's name and that column's or an ID (GroupId to Group's Id; CategoryCode to Category's Code).
     private static bool NamedFor(ColumnSchema column, TableKeySchema key)
     {
-        string Plain(string name) => Regex.Replace(name ?? "", "[^A-Za-z0-9]", "").ToLowerInvariant();
         string own = Plain(column.Name), referred = Plain(key.PrimaryKeyMemberColumns[0].Name);
         if (own == referred)
             return true;
@@ -100,7 +102,7 @@ public static class Ui
             return "phone";
         if (Regex.IsMatch(words, " (url|website|homepage|web site) "))
             return "url";
-        bool unbounded = column.Size <= 0 || column.Size >= 1_000_000 || Web.Validation(column) == null;
+        bool unbounded = column.Size <= 0 || column.Size >= 1_000_000 || !Web.Limited(column);
         if (native == "xml" || unbounded && native != "" || column.Size > 255 || LongText.IsMatch(name) && column.Size >= 100)
             return "multiline";
         return "text";
@@ -144,17 +146,12 @@ public static class Ui
             return Web.Native(column);
         if (Web.BitString(column) != null)
             return Web.Native(column) + (Web.BitLength(column) > 0 ? "(" + Web.BitLength(column) + ")" : "");
-        return column.NativeType + (Web.Validation(column) != null ? "(" + column.Size + ")" : Exact(column) && Web.Native(column) is "decimal" or "numeric" ? "(" + column.Precision + "," + column.Scale + ")" : "");
+        return column.NativeType + (Web.Limited(column) ? "(" + column.Size + ")" : Web.Exact(column) && Web.Native(column) is "decimal" or "numeric" ? "(" + column.Precision + "," + column.Scale + ")" : "");
     }
 
     /// <summary>A column that reads better in a monospaced font: a key's, a GUID, bytes, JSON, bits.</summary>
     public static bool Mono(ColumnSchema column) =>
         column.IsPrimaryKeyMember || column.IsForeignKeyMember || Kind(column) is "uuid" or "binary" or "json" or "bits";
-
-    /// <summary>Whether a column is a decimal with a precision and scale the database keeps to (numeric(10,2); SQL
-    /// Server's money is (19,4)), which the form checks.</summary>
-    public static bool Exact(ColumnSchema column) =>
-        Names.Type(column).TrimEnd('?') == "decimal" && column.Precision > 0 && column.Precision <= 38 && column.Scale >= 0 && column.Scale <= column.Precision;
 
     /// <summary>A whole number's limits: its type's (an int's), within what JavaScript counts exactly.</summary>
     public static (string Min, string Max) Range(ColumnSchema column)
@@ -184,9 +181,11 @@ public static class Ui
         text = Regex.Replace(text, @"::[\w\s""-]+(\[\])?$", "").Trim(); // PostgreSQL's 'en-US'::character varying
         string kind = Kind(column);
         string lower = text.ToLowerInvariant();
+        // the time now, where it's the local time or the column has a time zone: the form's is the browser's. A UTC one
+        // without (sysutcdatetime(), SQLite's CURRENT_TIMESTAMP) is left for the database to give.
         if (kind is "date" or "datetime" or "time" &&
-            Regex.IsMatch(lower, @"^(getdate|getutcdate|sysdatetime|sysutcdatetime|sysdatetimeoffset|now|current_timestamp|current_date|current_time|localtimestamp|localtime|datetime\('now'\)|date\('now'\))(\(\d*\))?$"))
-            return "\"now\"";
+            Regex.IsMatch(lower, @"^(getdate|getutcdate|sysdatetime|sysutcdatetime|sysdatetimeoffset|now|current_timestamp|current_date|current_time|localtimestamp|localtime|datetime\('now'(,\s*'localtime')?\)|date\('now'(,\s*'localtime')?\))(\(\d*\))?$"))
+            return !Zoned(column) && (lower.Contains("utc") || Web.Provider(column.Table.Database) == "SQLiteSchemaProvider" && !lower.Contains("localtime")) ? null : "\"now\"";
         // MySQL's literal default is as it is (free, 1, 0.00); an expression is DEFAULT_GENERATED (uuid())
         if (Web.Provider(column.Table.Database) == "MySQLSchemaProvider" && !text.StartsWith("'") &&
             (Convert.ToString(column.ExtendedProperties["CS_ColumnExtra"]?.Value) ?? "").IndexOf("DEFAULT_GENERATED", StringComparison.OrdinalIgnoreCase) < 0)
@@ -219,21 +218,25 @@ public static class Ui
     /// has no default (of any kind: now() too).</summary>
     public static bool Required(ColumnSchema column) => !column.AllowDBNull && !Web.Generated(column) && !Web.Optional(column);
 
+    /// <summary>Whether a row's key is one text column, whose value can be a word its pages' addresses have (new).</summary>
+    public static bool KeyIsText(TableSchema table) => Web.Key(table) is { Count: 1 } key && Names.Type(key[0]).TrimEnd('?') == "string";
+
     // ---- rows ----
 
-    private static readonly string[] DisplayNames = { "name", "title", "display_name", "displayname", "label", "user_name", "username", "login", "full_name", "fullname" };
+    // without spaces and underscores: Full Name is one too
+    private static readonly string[] DisplayNames = { "name", "title", "displayname", "label", "username", "login", "fullname" };
 
     /// <summary>The columns a row is shown by: a Name or a Title (or the like), a first and last name, an Email, a
     /// unique text column (a Key, a Code); none for a row that's best shown by its key (an order: #1001).</summary>
     public static List<ColumnSchema> Display(TableSchema table)
     {
-        var text = table.Columns.Cast<ColumnSchema>()
+        var text = Names.Columns(table)
             .Where(c => !c.IsPrimaryKeyMember && !c.IsForeignKeyMember && Names.Type(c).TrimEnd('?') == "string" && Web.Sortable(c)).ToList();
         foreach (string name in DisplayNames)
-            if (text.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is ColumnSchema named)
+            if (text.FirstOrDefault(c => Plain(c.Name) == name) is ColumnSchema named)
                 return new List<ColumnSchema> { named };
-        var first = text.FirstOrDefault(c => Regex.IsMatch(c.Name, "^(first_?name|given_?name|forename)$", RegexOptions.IgnoreCase));
-        var last = text.FirstOrDefault(c => Regex.IsMatch(c.Name, "^(last_?name|surname|family_?name)$", RegexOptions.IgnoreCase));
+        var first = text.FirstOrDefault(c => Regex.IsMatch(c.Name, "^(first[_ ]?name|given[_ ]?name|forename)$", RegexOptions.IgnoreCase));
+        var last = text.FirstOrDefault(c => Regex.IsMatch(c.Name, "^(last[_ ]?name|surname|family[_ ]?name)$", RegexOptions.IgnoreCase));
         if (first != null && last != null)
             return new List<ColumnSchema> { first, last };
         // RoleName in aspnet_Roles (its entity ends in Role)
@@ -280,7 +283,7 @@ public static class Ui
     /// database numbers; null where there's neither.</summary>
     public static ColumnSchema Recent(TableSchema table)
     {
-        var dates = table.Columns.Cast<ColumnSchema>().Where(c => Kind(c) is "datetime" or "date" && Web.Sortable(c)).ToList();
+        var dates = Names.Columns(table).Where(c => Kind(c) is "datetime" or "date" && Web.Sortable(c)).ToList();
         return dates.FirstOrDefault(c => Regex.IsMatch(c.Name, "(created|added|inserted|placed|ordered)", RegexOptions.IgnoreCase))
             ?? dates.FirstOrDefault(c => Regex.IsMatch(c.Name, "(date|time|stamp|_at)$", RegexOptions.IgnoreCase))
             ?? dates.FirstOrDefault(c => Regex.IsMatch(c.Name, "(updated|modified|changed|activity)", RegexOptions.IgnoreCase))

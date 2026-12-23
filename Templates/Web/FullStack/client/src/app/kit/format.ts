@@ -112,9 +112,11 @@ export function rowTitle(table: Table, row: Row): string {
     : `${table.singular} ${rowLabel(table, row)}`;
 }
 
-/** A row's page: /products/BD-01, /line-items/1001/2. */
+/** A row's page: /products/BD-01, /line-items/1001/2. A key that's a word the addresses have (new) is behind by-key:
+ * /categories/by-key/new. */
 export function rowPath(table: Table, row: Row): string {
-  return "/" + table.name + table.key.map((name) => "/" + encodeURIComponent(String(row[name] ?? ""))).join("");
+  const word = table.key.length === 1 && ["new", "by-key"].includes(String(row[table.key[0]]));
+  return "/" + table.name + (word ? "/by-key" : "") + table.key.map((name) => "/" + encodeURIComponent(String(row[name] ?? ""))).join("");
 }
 
 /** A row's key from its page's parameters, as the key's types have it (numbers as numbers). */

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Value } from "./cells.tsx";
 import { appName, resolve, tableNamed } from "./config.ts";
-import { invalidateTable, useQuery } from "./data.ts";
+import { invalidateTable } from "./data.ts";
 import { FormField } from "./fields.tsx";
 import { buildRequest, checkField, defaultFormValue, emptyValue, fieldEntry, formFields, problemErrors, sameValue, toFormValue } from "./form.ts";
 import { keyFromParams, keyOf, keyText, rowLabel, rowPath, rowTitle } from "./format.ts";
@@ -21,13 +21,17 @@ interface Problem {
   detail?: string;
   /** The database's own message: the API sends it in Development only. */
   database?: string;
+  /** Someone else changed the row since it was read. */
+  changed?: boolean;
 }
 
-function Form({ table, row }: { table: Table; row?: Row }) {
+function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReload?: () => void }) {
+  // the row as the form started with it: read again behind it, it may have someone else's changes
+  const [row] = useState(read);
   const editing = row !== undefined;
   const location = useLocation();
   const fields = useMemo(() => formFields(table, editing), [table, editing]);
-  const keys = editing ? table.fields.filter((field) => field.key) : [];
+  const keys = editing ? table.fields.filter((field) => field.key || (field.fixed && !field.generated)) : [];
 
   // the values to start from: the row's, or a new row's defaults and what the address fills in (?productId=BD-01)
   const [initial] = useState<Record<string, FormValue>>(() => Object.fromEntries(fields.map((field) => {
@@ -43,7 +47,7 @@ function Form({ table, row }: { table: Table; row?: Row }) {
   const [saving, setSaving] = useState(false);
 
   const dirty = fields.some((field) => !sameValue(values[field.name], initial[field.name]));
-  const checks = useMemo(() => Object.fromEntries(fields.map((field) => [field.name, checkField(field, values[field.name] ?? null, !editing)])), [fields, values, editing]);
+  const checks = useMemo(() => Object.fromEntries(fields.map((field) => [field.name, editing && sameValue(values[field.name], initial[field.name]) ? undefined : checkField(field, values[field.name] ?? null, !editing)])), [fields, values, initial, editing]);
   const errorOf = (field: Field) => fieldEntry(server, field.name) ?? (tried || fieldEntry(touched, field.name) ? checks[field.name] : undefined);
   const wrong = fields.filter((field) => errorOf(field)).length;
   const required = fields.filter((field) => field.required);
@@ -73,7 +77,7 @@ function Form({ table, row }: { table: Table; row?: Row }) {
     if (saving) return;
     setTried(true);
     setProblem(undefined);
-    const built = buildRequest(table, editing, values);
+    const built = buildRequest(table, values, row && { row, values: initial });
     if (!built.request) {
       const first = fields.find((field) => fieldEntry(built.errors, field.name));
       if (first) document.getElementById(`field-${table.name}-${first.name}`)?.focus();
@@ -93,7 +97,7 @@ function Form({ table, row }: { table: Table; row?: Row }) {
       await navigate(rowPath(table, saved), { force: true, replace: !editing });
     } catch (error) {
       setSaving(false);
-      const details = (error as { problem?: { title?: string; detail?: string; errors?: Record<string, string[]>; database?: string }; status?: number }).problem;
+      const details = (error as { problem?: { title?: string; detail?: string; errors?: Record<string, string[]>; refusal?: string; database?: string }; status?: number }).problem;
       const status = (error as { status?: number }).status;
       if (status === 409 && details) {
         // the database refused it (Api's SaveAsync): what it says goes beside the fields it names (a key that's taken,
@@ -102,11 +106,11 @@ function Form({ table, row }: { table: Table; row?: Row }) {
         setServer(mapped.fields);
         const first = fields.find((field) => fieldEntry(mapped.fields, field.name));
         if (first) document.getElementById(`field-${table.name}-${first.name}`)?.focus();
-        setProblem({ title: details.title ?? "The database refused the change.", detail: details.detail, database: details.database });
+        setProblem({ title: details.title ?? "The database refused the change.", detail: details.detail, database: details.database, changed: details.refusal === "changed" });
       } else if (details?.errors) {
         const mapped = problemErrors(table, details.errors);
         setServer(mapped.fields);
-        setProblem({ title: details.title ?? "The API found problems.", detail: mapped.other.join(" ") || undefined });
+        setProblem({ title: details.title ?? "The API found problems.", detail: mapped.other.join(" ") || undefined, database: details.database });
       } else {
         setProblem({ title: editing ? "Couldn't save the changes." : `Couldn't create the ${table.singular.toLowerCase()}.`, detail: errorText(error) });
       }
@@ -150,6 +154,7 @@ function Form({ table, row }: { table: Table; row?: Row }) {
             <div className="banner__title">{problem.title}</div>
             {problem.detail && <div className="banner__detail">{problem.detail}</div>}
             {problem.database && <div className="banner__detail is-mono">{problem.database}</div>}
+            {problem.changed && onReload && <div style={{ marginTop: 8 }}><Button size="sm" icon="refresh" onClick={onReload}>Read it again, without my changes</Button></div>}
           </div>
           <button type="button" className="banner__close" aria-label="Dismiss" onClick={() => setProblem(undefined)}><Icon name="x" size={14} /></button>
         </div>
@@ -199,8 +204,8 @@ function Form({ table, row }: { table: Table; row?: Row }) {
               </ul>
             ) : (
               <p className="glance__ok">
-                <Icon name={dirty ? "check-circle" : "info"} size={14} />
-                {dirty ? "Ready to save." : editing ? "Change a field to save it." : "Fill in the fields, then create it."}
+                <Icon name={dirty && filled === required.length ? "check-circle" : "info"} size={14} />
+                {dirty && filled < required.length ? `${required.length - filled} required ${required.length - filled === 1 ? "field" : "fields"} to go.` : dirty ? "Ready to save." : editing ? "Change a field to save it." : "Fill in the fields, then create it."}
               </p>
             )}
           </Card>
@@ -241,10 +246,21 @@ function Form({ table, row }: { table: Table; row?: Row }) {
 export function FormPage(props: PageProps & { table: Table; edit?: boolean }) {
   const table = resolve(props.table);
   const key = props.edit ? keyFromParams(table, props.params) : undefined;
-  const query = useQuery<Row | undefined>(key ? `${table.name}:get:${JSON.stringify(key)}` : null, () => table.api.get!(key!));
+  // the row as it is now (not as another page read it a while ago): the form starts from it, once
+  const [read, setRead] = useState<{ row?: Row; error?: unknown }>();
+  const [times, setTimes] = useState(0);
+  useEffect(() => {
+    if (!key) return;
+    let left = false;
+    setRead(undefined);
+    table.api.get!(key).then((row) => !left && setRead({ row }), (error: unknown) => !left && setRead({ error }));
+    return () => {
+      left = true;
+    };
+  }, [times]);
   const crumbs = [{ label: appName(), href: "/" }, { label: table.title, href: `/${table.name}` }];
   if (!key) return <Form key="new" table={table} />;
-  if (query.loading)
+  if (!read)
     return (
       <div className="page page--form">
         <Crumbs items={[...crumbs, { label: keyText(table, key), mono: true }, { label: "Edit" }]} />
@@ -252,17 +268,17 @@ export function FormPage(props: PageProps & { table: Table; edit?: boolean }) {
         <div className="card"><div className="card__body"><div className="form-grid">{Array.from({ length: 6 }, (_, i) => <div key={i} className="field"><Skeleton width={90} height={10} /><Skeleton height={36} radius={8} /></div>)}</div></div></div>
       </div>
     );
-  if (!query.data)
+  if (!read.row)
     return (
       <div className="page">
         <Crumbs items={[...crumbs, { label: keyText(table, key), mono: true }]} />
         <div className="card">
           <EmptyState icon="search" title={`There's no ${table.singular.toLowerCase()} ${keyText(table, key)}`} actions={<ButtonLink href={`/${table.name}`} icon="arrow-left">All {table.title.toLowerCase()}</ButtonLink>}>
-            {query.error ? errorText(query.error) : "It may have been deleted."}
+            {read.error ? errorText(read.error) : "It may have been deleted."}
           </EmptyState>
         </div>
       </div>
     );
-  return <Form key={JSON.stringify(key)} table={table} row={query.data} />;
+  return <Form key={times} table={table} row={read.row} onReload={() => setTimes(times + 1)} />;
 }
 

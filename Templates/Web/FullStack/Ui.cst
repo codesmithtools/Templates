@@ -23,10 +23,8 @@ private void Generate()
     string folder = Path.Combine(OutputDirectory, "tables");
     Directory.CreateDirectory(folder);
     var written = new HashSet<string>();
-    foreach (TableSchema table in SourceDatabase.Tables)
+    foreach (TableSchema table in Web.Tables(SourceDatabase, Exclude))
     {
-        if (Ui.Excluded(table, Exclude))
-            continue;
         var page = Create<TableTemplate>();
         page.Table = table;
         page.Client = "../" + Client;

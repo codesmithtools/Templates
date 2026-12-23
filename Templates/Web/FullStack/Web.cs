@@ -23,11 +23,11 @@ public static class Web
         "instanceof", "implements", "package", "eval", "arguments",
     };
 
-    // what a key's parameters are beside: the endpoints' other parameters and locals (db, request, environment, entity,
-    // problem), and the client's (request, row, and what its calls call: call, found, encodeURIComponent, undefined)
+    // what a key's parameters are beside: the endpoints' other parameters and locals (db, request, environment,
+    // cancellationToken, entity, problem), and the client's (request, row, and what its calls call: call, found, encodeURIComponent, undefined)
     private static readonly HashSet<string> KeyNeighbours = new HashSet<string>
     {
-        "db", "request", "environment", "entity", "problem", "routes", "group", "e",
+        "db", "request", "environment", "cancellationToken", "entity", "problem", "routes", "group", "e",
         "row", "call", "found", "query", "paged", "options", "list", "z", "undefined", "encodeURIComponent",
     };
 
@@ -238,31 +238,98 @@ public static class Web
     /// <summary>What a change can set: the new row's columns but its key.</summary>
     public static List<ColumnSchema> Updates(TableSchema table) => Creates(table).Where(c => !c.IsPrimaryKeyMember).ToList();
 
-    /// <summary>A request property's validation: [MaxLength(80)] for a text column with a size (not text or ntext,
-    /// whose size is the storage's, nor an enum, whose values say it).</summary>
-    public static string Validation(ColumnSchema column) =>
-        Names.Type(column).TrimEnd('?') == "string" && column.Size > 0 && column.Size < 1_000_000 && !Blob(column) && EnumValues(column) == null
-            ? "[MaxLength(" + column.Size + ")]" : null;
+    /// <summary>A column of a unique key another table refers to, which a row keeps once it has it (EF Core's alternate
+    /// key): an update may send it, as it is.</summary>
+    public static bool Fixed(ColumnSchema column, string exclude) => !column.IsPrimaryKeyMember && Names.AlternateKey(column, exclude);
 
-    /// <summary>A request property's checks, as attributes (minimal APIs' validation: a 400 that names the field):
-    /// its length, an enum's values, a SET's, a bit string's 0s and 1s. A new row's column with a default may be left
-    /// out (null).</summary>
-    public static List<string> Checks(ColumnSchema column, bool create)
+    /// <summary>The table's rowversion, which an update sends back so that no one else's change is lost; null without
+    /// one.</summary>
+    public static ColumnSchema RowVersion(TableSchema table) => Names.Columns(table).FirstOrDefault(Names.IsRowVersion);
+
+    /// <summary>Whether a request has to have a column: it can't be null, and (for a new row) the database has no default
+    /// for it, or (for a change) it can be changed.</summary>
+    public static bool Must(ColumnSchema column, bool create, string exclude) =>
+        !column.AllowDBNull && (create ? !Optional(column) : !Fixed(column, exclude));
+
+    /// <summary>Whether a text column has a limit the API and the form check (not text or ntext, whose size is the
+    /// storage's, nor an enum, whose values say it).</summary>
+    public static bool Limited(ColumnSchema column) =>
+        Names.Type(column).TrimEnd('?') == "string" && column.Size > 0 && column.Size < 1_000_000 && !Blob(column) && EnumValues(column) == null;
+
+    /// <summary>A request property's checks, as attributes (minimal APIs' validation: a 400 that names the field), each
+    /// saying what the field, by its label, takes: that it's there, its length, a number's range and decimals, a date's
+    /// range, an enum's values, a SET's, a bit string's 0s and 1s, JSON. A new row's column with a default may be left out
+    /// (null).</summary>
+    public static List<string> Checks(ColumnSchema column, string label, bool create, string exclude)
     {
         var checks = new List<string>();
-        if (Validation(column) != null)
-            checks.Add(Validation(column));
+        string type = Names.Type(column).TrimEnd('?');
+        bool array = IsArray(column);
+        void Check(string attribute, string arguments, string message) =>
+            checks.Add("[" + attribute + "(" + (arguments.Length > 0 ? arguments + ", " : "") + "ErrorMessage = " + CsText(message.Replace("{", "{{").Replace("}", "}}")) + ")]");
+        if (Must(column, create, exclude))
+            Check("Required", type == "string" && !column.IsPrimaryKeyMember ? "AllowEmptyStrings = true" : "", label + (
+                Number(type) ? " is required. Send 0 to set it to zero." : type == "bool" ? " is required: true or false." : " is required."));
+        if (Limited(column))
+            Check("MaxLength", column.Size.ToString(Invariant), label + " takes at most " + Count(column.Size, "character") + ".");
+        else if (type == "byte[]" && column.Size > 0 && column.Size < 1_000_000 && Native(column) is "binary" or "varbinary" or "raw")
+            Check("MaxLength", column.Size.ToString(Invariant), label + " takes at most " + Count(column.Size, "byte") + ".");
+        var limits = Limits(column);
+        if (limits.Min != null)
+            Check("Range", "typeof(" + type + "), \"" + limits.Min + "\", \"" + limits.Max + "\", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true",
+                label + " takes " + (type == "decimal" ? "a number" : "a date") + " from " + limits.Min + " to " + limits.Max + ".");
+        if (Exact(column))
+            Check("DecimalPlaces", column.Scale.ToString(Invariant), label + (column.Scale == 0 ? " takes a whole number." : " takes at most " + Count(column.Scale, "decimal place") + "."));
         var values = EnumValues(column);
-        if (values != null && IsArray(column))
+        string among = values == null ? "" : values.Count > 12 ? "one of its " + values.Count + " values" : "one of: " + string.Join(", ", values.Select(v => v == "" ? "(empty)" : v));
+        if (values != null && array)
             checks.Add("[AllowedItems(" + string.Join(", ", values.Select(Cs)) + ")]");
         else if (values != null && IsSet(column))
-            checks.Add("[RegularExpression(" + Cs("^(?:(?:" + Alternatives(values) + ")(?:,(?:" + Alternatives(values) + "))*)?$") + ")]");
+            Check("RegularExpression", Cs("^(?:(?:" + Alternatives(values) + ")(?:,(?:" + Alternatives(values) + "))*)?$"), label + " takes some of its values, separated by commas: " + string.Join(", ", values) + ".");
         else if (values != null)
-            checks.Add("[AllowedValues(" + string.Join(", ", values.Select(Cs)) + (column.AllowDBNull || create && Optional(column) ? ", null" : "") + ")]");
+            checks.Add("[AllowedValues(" + string.Join(", ", values.Select(Cs)) + ", null" +
+                ", ErrorMessage = " + CsText((label + " must be " + among + ".").Replace("{", "{{").Replace("}", "}}")) + ")]");
         if (BitString(column) != null)
-            checks.Add("[RegularExpression(" + Cs(BitPattern(column)) + ")]");
+            Check("RegularExpression", Cs(BitPattern(column)), label + " takes 0s and 1s" + (BitLength(column) == 0 ? "" : BitExact(column) ? ", " + BitLength(column) + " of them" : ", at most " + BitLength(column)) + ".");
+        if (Native(column) is "json" or "jsonb" && type == "string")
+            Check("Json", "", label + " takes JSON.");
         return checks;
     }
+
+    private static readonly System.Globalization.CultureInfo Invariant = System.Globalization.CultureInfo.InvariantCulture;
+
+    private static string Count(int number, string what) => number.ToString("N0", Invariant) + " " + what + (number == 1 ? "" : "s");
+
+    private static bool Number(string type) =>
+        type is "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" or "float" or "double" or "decimal";
+
+    /// <summary>Whether a column is a decimal with a precision and scale the database keeps to (numeric(10,2); SQL
+    /// Server's money is (19,4)), which the API and the form check.</summary>
+    public static bool Exact(ColumnSchema column) =>
+        Names.Type(column).TrimEnd('?') == "decimal" && column.Precision > 0 && column.Precision <= 38 && column.Scale >= 0 && column.Scale <= column.Precision;
+
+    // The least and the most a column takes, where its .NET type takes more: a decimal's, by its precision and scale, and
+    // SQL Server's money, datetime (from 1753) and smalldatetime
+    private static (string Min, string Max) Limits(ColumnSchema column)
+    {
+        string native = Native(column);
+        bool sqlServer = Provider(column.Table.Database) == "SqlSchemaProvider";
+        if (sqlServer && native == "money")
+            return ("-922337203685477.5808", "922337203685477.5807");
+        if (sqlServer && native == "smallmoney")
+            return ("-214748.3648", "214748.3647");
+        if (sqlServer && native == "datetime")
+            return ("1753-01-01", "9999-12-31T23:59:59.997");
+        if (sqlServer && native == "smalldatetime")
+            return ("1900-01-01", "2079-06-06T23:59:00");
+        if (!Exact(column) || column.Precision > 28) // more than a .NET decimal has
+            return (null, null);
+        string most = (column.Precision > column.Scale ? new string('9', column.Precision - column.Scale) : "0") + (column.Scale > 0 ? "." + new string('9', column.Scale) : "");
+        return ("-" + most, most);
+    }
+
+    // A C# string literal in one line: "text", escaped
+    private static string CsText(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
 
     private static string Alternatives(IEnumerable<string> values) => string.Join("|", values.Select(Regex.Escape));
 
@@ -426,12 +493,14 @@ public static class Web
         return items.Contains(null) ? null : "[" + string.Join(", ", items) + "]";
     }
 
-    /// <summary>A create request's property's type: nullable where the column is, or where it may be left out.</summary>
-    public static string CreateType(ColumnSchema column)
-    {
-        string type = ApiType(column);
-        return Optional(column) && !type.EndsWith("?") ? type + "?" : type;
-    }
+    /// <summary>A request property's type: nullable, so that one that isn't sent is known from one that's 0 or false (its
+    /// [Required] says it has to be).</summary>
+    public static string RequestType(ColumnSchema column) => ApiType(column).TrimEnd('?') + "?";
+
+    /// <summary>The entity's value of a column, from a request's property: a column that can't be null has one (its
+    /// [Required] has checked it).</summary>
+    public static string Given(ColumnSchema column, string property, string api) =>
+        EntityValue(column, property + (column.AllowDBNull || BitString(column) != null ? "" : IsValueType(column) ? "!.Value" : "!"), api);
 
     /// <summary>The value EF Core leaves a column out of an insert at, where it isn't .NET's default: a value type's
     /// literal default (HasSentinel(true) for DEFAULT true; Names.Default). A new row that leaves the column out is given
@@ -441,14 +510,6 @@ public static class Web
         string sentinel = Names.Default(column).FirstOrDefault(s => s.StartsWith("HasSentinel(", StringComparison.Ordinal));
         return sentinel?.Substring("HasSentinel(".Length, sentinel.Length - "HasSentinel(".Length - 1);
     }
-
-    /// <summary>"required " for a request's property that must be given: text (or a list, or a bit string) that can't
-    /// be null. A number is 0 until it's set.</summary>
-    public static string Required(ColumnSchema column) => !column.AllowDBNull && (BitString(column) != null || Names.Required(column) != "") ? "required " : "";
-
-    /// <summary>"required " for a create request's property that must be given: as Required, but one the database
-    /// has a default for may be left out.</summary>
-    public static string CreateRequired(ColumnSchema column) => Optional(column) ? "" : Required(column);
 
     // ---- lists: their order, search and filters ----
 
@@ -471,6 +532,7 @@ public static class Web
     private static readonly HashSet<string> ListParameters = new HashSet<string>
     {
         "page", "pageSize", "sort", "desc", "search", "db", "rows", "pattern", "isNumber", "number", "total", "items", "e", "q",
+        "cancellationToken",
     };
 
     /// <summary>The column's database type, in lower case and without its size: varchar, numeric, text.</summary>
@@ -499,16 +561,16 @@ public static class Web
     }
 
     /// <summary>The columns a list searches.</summary>
-    public static List<ColumnSchema> Searches(TableSchema table) => table.Columns.Cast<ColumnSchema>().Where(Searchable).ToList();
+    public static List<ColumnSchema> Searches(TableSchema table) => Names.Columns(table).Where(Searchable).ToList();
 
     /// <summary>The columns a list can sort by.</summary>
-    public static List<ColumnSchema> Sorts(TableSchema table) => table.Columns.Cast<ColumnSchema>().Where(Sortable).ToList();
+    public static List<ColumnSchema> Sorts(TableSchema table) => Names.Columns(table).Where(Sortable).ToList();
 
     /// <summary>The columns a list filters by (rows whose column is one of the values asked for): those of a key, its
     /// own, a foreign key's, or one another table's foreign key refers to. A child's rows are found by them, and the rows
     /// a page refers to.</summary>
     public static List<ColumnSchema> Filters(TableSchema table) =>
-        table.Columns.Cast<ColumnSchema>().Where(c => (c.IsPrimaryKeyMember || c.IsForeignKeyMember || Referred(c)) && Sortable(c)).ToList();
+        Names.Columns(table).Where(c => (c.IsPrimaryKeyMember || c.IsForeignKeyMember || Referred(c)) && Sortable(c)).ToList();
 
     // whether another table's foreign key refers to a column
     private static bool Referred(ColumnSchema column) =>
@@ -522,7 +584,7 @@ public static class Web
     public static string Filter(ColumnSchema column) => ParameterNames(column.Table).Filters[column];
 
     /// <summary>Whether a column's C# type is a value type (int, not string): a nullable one is read with .Value.</summary>
-    public static bool IsValueType(ColumnSchema column) => Names.Type(column).TrimEnd('?') is not ("string" or "byte[]" or "object");
+    public static bool IsValueType(ColumnSchema column) => !IsArray(column) && Names.Type(column).TrimEnd('?') is not ("string" or "byte[]" or "object");
 
     /// <summary>What escapes the search's text for LIKE (its wildcards, and SQL Server's [), with ! as the escape: a
     /// character that's plain in every dialect's string literals (MySQL's provider wrote \ as ESCAPE '\', which MySQL
@@ -556,7 +618,7 @@ public static class Web
 
     /// <summary>A column's Zod schema: z.string(), z.number(), z.boolean(), z.enum([...]) for an enum, z.array(...)
     /// for an array; nullable where the column is (or, a new row's, where it has a default and may be left out).</summary>
-    public static string Zod(ColumnSchema column, bool request, bool create = false)
+    public static string Zod(ColumnSchema column, bool request, bool create = false, string exclude = "")
     {
         var values = EnumValues(column);
         string schema;
@@ -573,12 +635,16 @@ public static class Web
             schema = ZodEnum(values);
         else
             schema = ZodOf(Names.Type(column).TrimEnd('?'));
-        if (request && Validation(column) != null)
+        if (request && Limited(column))
             schema += ".max(" + column.Size + ")";
+        if (request && Names.IsRowVersion(column))
+            return schema + ".nullish()";
         // a request can leave out what may be null (null on the C# side), and a new row what has a default; a response
         // always has it
         if (request && create && Optional(column))
             return schema + ".nullish()";
+        if (request && !create && Fixed(column, exclude))
+            return schema + ".nullish()"; // it can only be what it was
         return !column.AllowDBNull ? schema : request ? schema + ".nullish()" : schema + ".nullable()";
     }
 

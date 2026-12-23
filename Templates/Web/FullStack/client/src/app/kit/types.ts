@@ -27,6 +27,8 @@ export interface Field<R = Row> {
   defaulted?: boolean;
   /** Part of the primary key: set when the row's made, never changed. */
   key?: boolean;
+  /** Set when the row's made and never changed, though it isn't the key: other tables refer to it. */
+  fixed?: boolean;
   /** The database fills it in (an identity, a computed column): never edited. */
   generated?: boolean;
   maxLength?: number;
@@ -102,6 +104,8 @@ export interface TableDefinition<R, C, U> {
   /** Its icon (icons.tsx). */
   icon: string;
   key: (keyof R & string)[];
+  /** The row's version (a rowversion), which a change sends back: refused where someone else has changed the row since. */
+  version?: keyof R & string;
   /** The fields a row is shown by (none: by its key). */
   display: (keyof R & string)[];
   /** The list's columns. */

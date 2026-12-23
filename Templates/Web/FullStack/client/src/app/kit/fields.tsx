@@ -224,7 +224,7 @@ export function FormField({ table, field, value, values, onChange, error, disabl
       <div className="field__bottom" id={`${id}-note`}>
         {error
           ? <span className="field__error" role="alert"><Icon name="alert-circle" size={13} />{error}</span>
-          : <span className="field__help">{readOnly ? "Part of the key: it can't change" : help}</span>}
+          : <span className="field__help">{readOnly ? (field.key ? "Part of the key: it can't change" : "An alternate key: it can't be changed after creation") : help}</span>}
         {counted && (
           <span className={cx("field__counter", ratio > 1 ? "is-over" : ratio >= 0.9 && "is-near")} aria-live={ratio >= 0.9 ? "polite" : "off"}>
             {formatInteger(text.length)}/{formatInteger(field.maxLength!)}

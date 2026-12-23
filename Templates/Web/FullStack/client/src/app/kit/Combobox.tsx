@@ -113,7 +113,7 @@ export function Combobox({ id, field, target, column, value, onChange, invalid, 
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
-          placeholder={open ? `Search ${target.title.toLowerCase()}…` : `Choose ${/^[aeiou]/i.test(field.label) ? "an" : "a"} ${lower(field.label)}`}
+          placeholder={open ? `Search ${target.title.toLowerCase()}…` : `Choose ${/^[aeiou]/i.test(target.singular) ? "an" : "a"} ${lower(target.singular)}`}
           value={shownText}
           onChange={(event) => {
             setText(event.target.value);
