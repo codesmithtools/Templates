@@ -1088,7 +1088,7 @@ public bool ColumnIsReadOnly(ColumnSchema column)
 
 public bool ColumnIsTimestamp(ColumnSchema column)
 {
-	if (column.NativeType.ToLower() == "timestamp" || column.NativeType.ToLower() == "rowversion")
+	if (column.NativeType.ToLowerInvariant() == "timestamp" || column.NativeType.ToLowerInvariant() == "rowversion")
         return true;
 
     return false;

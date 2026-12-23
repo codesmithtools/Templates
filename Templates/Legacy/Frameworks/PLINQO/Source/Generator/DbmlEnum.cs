@@ -46,7 +46,7 @@ namespace LinqToSqlShared.Generator.DbmlEnum
 
         public void Sort()
         {
-            Enums = Enums.OrderBy(e => e.Name).ToList();
+            Enums = Enums.OrderBy(e => e.Name, StringComparer.InvariantCulture).ToList();
 
             foreach (Enum enumerator in Enums)
                 enumerator.Sort();

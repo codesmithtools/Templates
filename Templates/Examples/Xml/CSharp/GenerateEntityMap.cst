@@ -17,7 +17,7 @@ Description: Generates a basic entity map from a pre-existing database schema.
 	<% foreach (TableSchema table in SourceDatabase.Tables) { %>
 	<Entity Name="<%= GetEntityName(table) %>" Namespace="<%= TargetNamespace %>" DbName="<%= table.Name %>">
 		<% foreach (ColumnSchema column in table.Columns) { %>
-		<Property Name="<%= column.Name %>" Type="<%= column.SystemType.Name %>" DbName="<%= column.Name %>" DbType="<%= column.DataType %>" NullValue="" AllowNull="<%= column.AllowDBNull.ToString().ToLower() %>" Size="<%= column.Size %>" Precision="<%= column.Precision %>" />
+		<Property Name="<%= column.Name %>" Type="<%= column.SystemType.Name %>" DbName="<%= column.Name %>" DbType="<%= column.DataType %>" NullValue="" AllowNull="<%= column.AllowDBNull.ToString().ToLowerInvariant() %>" Size="<%= column.Size %>" Precision="<%= column.Precision %>" />
 		<% } %>
 		<% foreach (TableKeySchema foreignKey in table.ForeignKeys) { %>
 			<% if (foreignKey.ForeignKeyMemberColumns.Count == 1) { %>

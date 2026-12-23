@@ -210,7 +210,7 @@ namespace SchemaMapper
 
             var tables = databaseSchema.Tables
                 .Selected()
-                .OrderBy(t => t.SortName)
+                .OrderBy(t => t.SortName, StringComparer.InvariantCulture)
                 .ToTables();
 
             foreach (TableSchema t in tables)
@@ -233,7 +233,7 @@ namespace SchemaMapper
             {
                 var views = databaseSchema.Views
                     .Selected()
-                    .OrderBy(t => t.SortName)
+                    .OrderBy(t => t.SortName, StringComparer.InvariantCulture)
                     .ToViews();
 
                 foreach (ViewSchema v in views)

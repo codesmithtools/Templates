@@ -34,7 +34,7 @@ namespace QuickStartUtils
 
         public string GuidString
         {
-            get { return Guid.ToString().ToUpper(); }
+            get { return Guid.ToString().ToUpperInvariant(); }
         }
 
         public LanguageEnum Language { get; set; }

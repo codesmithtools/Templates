@@ -40,15 +40,15 @@ namespace CodeSmith.SchemaHelper
             if (property.IsType(PropertyType.Key))
             {
                 if(isSilverlight && isWinRT)
-                    return String.Format("{1}#if !SILVERLIGHT && !NETFX_CORE{1}        [System.ComponentModel.DataObjectField(true, {0})]{1}#endif", property.IsType(PropertyType.Identity).ToString().ToLower(), Environment.NewLine);
+                    return String.Format("{1}#if !SILVERLIGHT && !NETFX_CORE{1}        [System.ComponentModel.DataObjectField(true, {0})]{1}#endif", property.IsType(PropertyType.Identity).ToString().ToLowerInvariant(), Environment.NewLine);
 
                 if(isSilverlight)
-                    return String.Format("{1}#if !SILVERLIGHT{1}        [System.ComponentModel.DataObjectField(true, {0})]{1}#endif", property.IsType(PropertyType.Identity).ToString().ToLower(), Environment.NewLine);
+                    return String.Format("{1}#if !SILVERLIGHT{1}        [System.ComponentModel.DataObjectField(true, {0})]{1}#endif", property.IsType(PropertyType.Identity).ToString().ToLowerInvariant(), Environment.NewLine);
 
                 if(isWinRT)
-                    return String.Format("{1}#if !NETFX_CORE{1}        [System.ComponentModel.DataObjectField(true, {0})]{1}#endif", property.IsType(PropertyType.Identity).ToString().ToLower(), Environment.NewLine);
+                    return String.Format("{1}#if !NETFX_CORE{1}        [System.ComponentModel.DataObjectField(true, {0})]{1}#endif", property.IsType(PropertyType.Identity).ToString().ToLowerInvariant(), Environment.NewLine);
 
-                return String.Format("{1}        [System.ComponentModel.DataObjectField(true, {0})]", property.IsType(PropertyType.Identity).ToString().ToLower(), Environment.NewLine);
+                return String.Format("{1}        [System.ComponentModel.DataObjectField(true, {0})]", property.IsType(PropertyType.Identity).ToString().ToLowerInvariant(), Environment.NewLine);
             }
 
             return String.Empty;
