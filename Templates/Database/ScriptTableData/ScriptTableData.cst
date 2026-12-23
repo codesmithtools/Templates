@@ -25,7 +25,9 @@ DELETE FROM <%= TableName %>
 
 SET IDENTITY_INSERT <%= TableName %> ON
 <% } %>
-<% if (SourceTableData.Rows.Count > 0) { %>
+<% if (Columns.Count == 0) { foreach (DataRow row in SourceTableData.Rows) { %>
+INSERT INTO <%= TableName %> DEFAULT VALUES
+<% } } else if (SourceTableData.Rows.Count > 0) { %>
 
 INSERT INTO <%= TableName %> (
 	<% for (int i = 0; i < Columns.Count; i++) { %>
