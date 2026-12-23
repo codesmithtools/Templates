@@ -499,6 +499,8 @@ public sealed class Model
             return column.AllowDBNull ? $"{value}.Count == 0 ? null : {value}.ToArray()" : $"{value}.ToArray()";
         if (IsBits(column))
             return (column.AllowDBNull ? $"{value} is \"\" ? null : " : "") + $"new System.Collections.BitArray({value}.Select(bit => bit == '1').ToArray())";
+        if (type == "string?" && Default(column) == "\"\"")
+            return $"{value} is null or \"\" ? (IsNew ? \"\" : null) : {value}";
         if (type == "string?")
             return $"{value} is \"\" ? null : {value}";
         if (type == "byte[]")
