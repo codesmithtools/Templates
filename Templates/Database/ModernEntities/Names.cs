@@ -364,13 +364,13 @@ public static class Names
     public static bool AlternateKey(ColumnSchema column, string exclude) =>
         ReferencesTo(column.Table, exclude).Any(k => !RefersToPrimaryKey(k) && k.PrimaryKeyMemberColumns.Any(c => c.Name == column.Name));
 
-    /// <summary>What deleting a row does to those that refer to it, where EF Core would do something else on its own: it
-    /// deletes them when they need it, and the database may not (ClientSetNull), or the other way round.</summary>
+    /// <summary>Match a database cascade. Otherwise leave the decision to the database, including when
+    /// EF is tracking a dependent with a nullable foreign key (it would clear the key before deleting).</summary>
     public static string OnDelete(TableKeySchema key)
     {
         bool? cascades = Flag(key, "CS_CascadeDelete");
         bool required = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().All(c => !c.AllowDBNull);
-        return cascades == true && !required ? "Cascade" : cascades == false && required ? "ClientSetNull" : null;
+        return cascades == false ? "ClientNoAction" : cascades == true && !required ? "Cascade" : null;
     }
 
     private static bool SelfReference(TableKeySchema key) =>
