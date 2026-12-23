@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using CodeSmith.Engine;
 using SchemaExplorer;
@@ -75,8 +76,8 @@ public static class Names
 
     // The names of a database's tables, each once: worked out together, once for a database (a name depends on the other
     // tables': asking them each time took minutes for 600 tables). A schema read again is a new collection.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Set, string Configuration)>> TableNames =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Set, string Configuration)>>();
+    private static readonly ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Set, string Configuration)>> TableNames =
+        new ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Set, string Configuration)>>();
 
     private static Dictionary<(string, string), (string Entity, string Set, string Configuration)> Allocate(TableSchemaCollection tables)
     {
@@ -191,8 +192,8 @@ public static class Names
     })[column.Name];
 
     // A table's properties' names, worked out once
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>> PropertyNames =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>>();
+    private static readonly ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>> PropertyNames =
+        new ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>>();
 
     /// <summary>
     /// The property's C# type: the column's (GetCSharpTypeName), except that a foreign key's column has the type of the
@@ -289,17 +290,16 @@ public static class Names
     // the table to itself has both), each once.
     private static Dictionary<(TableKeySchema Key, bool Back), string> Navigations(TableSchema table, string exclude)
     {
-        var tables = NavigationNames.GetValue(table.Database.Tables, _ => new Dictionary<(string, string, string), Dictionary<(TableKeySchema, bool), string>>());
-        var at = (table.Owner, table.Name, exclude ?? "");
-        lock (tables)
+        var namesByFilter = Relationships(table).Names;
+        lock (namesByFilter)
         {
-            if (tables.TryGetValue(at, out var known))
+            if (namesByFilter.TryGetValue(exclude ?? "", out var known))
                 return known;
             var taken = new HashSet<string>(table.Columns.Cast<ColumnSchema>().Select(Property)) { Entity(table) };
             var names = Forward(table, exclude, taken);
             foreach (TableKeySchema key in ReferencesTo(table, exclude))
                 taken.Add(names[(key, true)] = Free(taken, SelfReference(key) ? "Inverse" + names[(key, false)] : Back(key, exclude), key));
-            return tables[at] = names;
+            return namesByFilter[exclude ?? ""] = names;
         }
     }
 
@@ -331,9 +331,6 @@ public static class Names
             by = name + i;
         return by;
     }
-
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string, string), Dictionary<(TableKeySchema, bool), string>>> NavigationNames =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string, string), Dictionary<(TableKeySchema, bool), string>>>();
 
     // Whether a table has another key to the table this one refers to (and that is a relationship)
     private static bool Several(TableKeySchema key, string exclude) => !SelfReference(key) && OthersToo(key).Any(k => Related(k, exclude));
@@ -407,13 +404,38 @@ public static class Names
 
     /// <summary>The foreign keys that refer to a table, with tables excluded (whose keys aren't relationships).</summary>
     public static IEnumerable<TableKeySchema> ReferencesTo(TableSchema table, string exclude) =>
-        Referring.GetValue(table.Database.Tables, tables => tables.Cast<TableSchema>().SelectMany(t => t.ForeignKeys.Cast<TableKeySchema>())
-                .ToLookup(k => (k.PrimaryKeyTable.Owner, k.PrimaryKeyTable.Name)))[(table.Owner, table.Name)]
-            .Where(k => Related(k, exclude));
+        Relationships(table).Incoming.Where(k => Related(k, exclude));
 
-    // A database's foreign keys by the table they refer to, gathered once (from every table's, each time, took minutes)
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, ILookup<(string, string), TableKeySchema>> Referring =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, ILookup<(string, string), TableKeySchema>>();
+    // One pass over the foreign keys, in database order. Every key to a parent shares that parent's navigation names.
+    // Refresh can replace a table's keys without replacing the table or the database's table collection.
+    private sealed class RelationshipsOf(TableKeySchemaCollection keys)
+    {
+        public readonly TableKeySchemaCollection Keys = keys;
+        public readonly List<TableKeySchema> Incoming = new();
+        public readonly Dictionary<string, Dictionary<(TableKeySchema, bool), string>> Names = new();
+    }
+
+    private static readonly ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), RelationshipsOf>> ByTable = new();
+
+    private static RelationshipsOf Relationships(TableSchema table)
+    {
+        var tables = table.Database.Tables;
+        var index = ByTable.GetOrCreateValue(tables);
+        var at = (table.Owner, table.Name);
+        lock (index)
+        {
+            if (index.TryGetValue(at, out var entry) && ReferenceEquals(entry.Keys, table.Keys))
+                return entry;
+            index.Clear();
+            foreach (TableSchema t in tables)
+                index[(t.Owner, t.Name)] = new RelationshipsOf(t.Keys);
+            foreach (TableSchema t in tables)
+                foreach (TableKeySchema key in t.ForeignKeys)
+                    if (index.TryGetValue((key.PrimaryKeyTable.Owner, key.PrimaryKeyTable.Name), out var parent))
+                        parent.Incoming.Add(key);
+            return index[at];
+        }
+    }
 
     /// <summary>e.Id, or new { e.A, e.B } for several columns of the table.</summary>
     public static string Members(string parameter, TableSchema table, IEnumerable<MemberColumnSchema> columns)
