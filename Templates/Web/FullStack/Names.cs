@@ -100,7 +100,7 @@ public static class Names
         var set = new Dictionary<TableSchema, string>(itself);
         // of two tables with one name, the one called that keeps it (FooBar, not Foo_Bar); then by their names, so that the
         // same database always gives the same ones
-        foreach (var table in names.Keys.OrderBy(t => names[t] == bare[t] && !Taken(names[t]) ? 0 : 1).ThenBy(t => t.Name == names[t] ? 0 : 1)
+        foreach (var table in names.Keys.OrderBy(t => names[t] == bare[t] && !Taken(names[t]) ? 0 : 1).ThenBy(t => t.Name == names[t] ? 0 : string.Equals(t.Name, names[t], StringComparison.OrdinalIgnoreCase) ? 1 : 2)
             .ThenBy(t => t.Owner, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal))
         {
             string name = names[table];
