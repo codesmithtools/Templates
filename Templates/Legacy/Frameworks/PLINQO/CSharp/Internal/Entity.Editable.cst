@@ -42,6 +42,55 @@
 <%@ Map Name="CSharpAlias"
     Src="System-CSharpAlias.csmap" Reverse="False"
     Description="Convert system data types to c# alias" %>
+<script runat="template">
+// 9.0: a member of the file's Metadata class as written, at this class's indentation: its attributes (with the #if lines
+// around them and the comments between them) and its declaration (?, init, required, an initializer), so a file with
+// nullable annotations builds as it did. 8.x wrote its attributes and a declaration of its own.
+public void WriteMemberAsWritten(ICSharpCode.NRefactory.Ast.PropertyDeclaration property)
+{
+    ICSharpCode.NRefactory.Location start = property.Attributes.Count > 0
+        ? property.Attributes[0].StartLocation
+        : new ICSharpCode.NRefactory.Location(1, property.StartLocation.Line);
+    ICSharpCode.NRefactory.Location end = property.BodyEnd.IsEmpty ? property.EndLocation : property.BodyEnd;
+    Response.WriteLine(ExistingFile.GetSection(start, end, "            "));
+    Response.WriteLine();
+}
+
+// 9.0: whether the file's nullable annotations are on where its Metadata class is (#nullable enable, or enable
+// annotations): a new member of a reference type is then written with ?, as a member as written keeps it, so it builds
+// without CS8618. Off (8.x's member) in a file that doesn't say so, and in a new file.
+private CodeFileParser _nullableFile;
+private bool _nullableAnnotations;
+public bool NullableAnnotations()
+{
+    // one template renders every entity's file (Entities.cst): what's found is the file's it's rendering now
+    if (_nullableFile != ExistingFile || ExistingFile == null)
+    {
+        _nullableFile = ExistingFile;
+        bool on = false;
+        if (ExistingFile != null && ExistingFile.SourceContents != null)
+        {
+            foreach (string line in ExistingFile.SourceContents)
+            {
+                if (Regex.IsMatch(line, @"\bclass\s+Metadata\b"))
+                    break;
+                Match directive = Regex.Match(line, @"^\s*#\s*nullable\s+(?<setting>\w+)(?:\s+(?<target>\w+))?");
+                if (!directive.Success || directive.Groups["target"].Value == "warnings")
+                    continue;
+                on = directive.Groups["setting"].Value == "enable";
+            }
+        }
+        _nullableAnnotations = on;
+    }
+    return _nullableAnnotations;
+}
+
+// A new member's type: a reference type's with ? where the file's nullable annotations are on.
+public string NewMemberType(string type, bool referenceType)
+{
+    return referenceType && NullableAnnotations() && !type.EndsWith("?") ? type + "?" : type;
+}
+</script>
 using System;
 using System.Linq;
 using System.Data.Linq;
@@ -68,7 +117,7 @@ namespace <%= Database.EntityNamespace %>
         internal class Metadata
 <% } %>
         {
-             // WARNING: Only attributes inside of this class will be preserved.
+            // WARNING: Only attributes inside of this class will be preserved.
 
 <%          AttributeSectionVisitor sourceAttributes = new AttributeSectionVisitor();
             if(ExistingFile!=null)
@@ -100,10 +149,8 @@ namespace <%= Database.EntityNamespace %>
                 
                 if(sourceAttributes.PropertyMap.ContainsKey(column.Member))
                 {
-                    foreach (ICSharpCode.NRefactory.Ast.AttributeSection attributeSection in sourceAttributes.PropertyMap[column.Member].Attributes)
-                    { %>
-            <%= ExistingFile.GetSection(attributeSection.StartLocation, attributeSection.EndLocation) %>
-<%                  } // for each attribute
+                    WriteMemberAsWritten(sourceAttributes.PropertyMap[column.Member]);
+                    continue;
                 } // if property
                 else
                 {
@@ -147,7 +194,7 @@ namespace <%= Database.EntityNamespace %>
                     }
                 }
             %>
-            public <%= dataType %> <%=column.Member%> { get; set; }
+            public <%= NewMemberType(dataType, enumType == null && !CommonUtility.IsNullableType(column.Type)) %> <%=column.Member%> { get; set; }
 
 <%            } // for each column
 
@@ -155,12 +202,10 @@ namespace <%= Database.EntityNamespace %>
             {
                 if(sourceAttributes.PropertyMap.ContainsKey(association.Member))
                 {
-                    foreach (ICSharpCode.NRefactory.Ast.AttributeSection attributeSection in sourceAttributes.PropertyMap[association.Member].Attributes)
-                    { %>
-            <%= ExistingFile.GetSection(attributeSection.StartLocation, attributeSection.EndLocation) %>
-<%                    }
+                    WriteMemberAsWritten(sourceAttributes.PropertyMap[association.Member]);
+                    continue;
                 } %>
-            public <%= CSharpAlias[association.Type] %> <%=association.Member%> { get; set; }
+            public <%= NewMemberType(CSharpAlias[association.Type], true) %> <%=association.Member%> { get; set; }
 
 <%            }
 
@@ -168,12 +213,10 @@ namespace <%= Database.EntityNamespace %>
             {
                 if(sourceAttributes.PropertyMap.ContainsKey(association.Member))
                 {
-                    foreach (ICSharpCode.NRefactory.Ast.AttributeSection attributeSection in sourceAttributes.PropertyMap[association.Member].Attributes)
-                    { %>
-            <%= ExistingFile.GetSection(attributeSection.StartLocation, attributeSection.EndLocation) %>
-<%                    }
+                    WriteMemberAsWritten(sourceAttributes.PropertyMap[association.Member]);
+                    continue;
                 } %>
-            public EntitySet<<%= CSharpAlias[association.Type] %>> <%=association.Member%> { get; set; }
+            public <%= NewMemberType("EntitySet<" + CSharpAlias[association.Type] + ">", true) %> <%=association.Member%> { get; set; }
 
 <%            } %>
         }
