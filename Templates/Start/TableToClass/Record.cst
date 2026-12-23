@@ -22,11 +22,15 @@ public sealed record <%= RecordName(SourceTable) %>
 // The record's name: the table's in Pascal case, with its schema's in front when another schema has a table of the same
 // name (dbo.Person: DboPerson, sales.Person: SalesPerson).
 public static string RecordName(TableSchema table) =>
-    table.Database.Tables.Any(t => t != table && string.Equals(t.Name, table.Name, StringComparison.OrdinalIgnoreCase))
+    IsNamedTwice(table)
         ? StringUtil.ToPascalCase(table.Owner) + StringUtil.ToPascalCase(table.Name)
         : StringUtil.ToPascalCase(table.Name);
 
-// The record's file: its name (Customer.cs).
+private static bool IsNamedTwice(TableSchema table) =>
+    table.Database.Tables.Any(t => t != table && string.Equals(t.Name, table.Name, StringComparison.OrdinalIgnoreCase));
+
+// The record's file, as Records.cst names it (Customer.cs; dbo.Person.cs when another schema has a Person).
 public override string GetFileName() =>
-    SourceTable == null ? base.GetFileName() : RecordName(SourceTable) + ".cs";
+    SourceTable == null ? base.GetFileName() :
+    (IsNamedTwice(SourceTable) ? SourceTable.FullName : StringUtil.ToPascalCase(SourceTable.Name)) + ".cs";
 </script>

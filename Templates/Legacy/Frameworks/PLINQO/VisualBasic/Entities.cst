@@ -228,8 +228,12 @@ Public Sub CreateEntity(ByVal entityClass As EntityGeneratedClass, ByVal partial
     Dim parentFileName As String = className & ".vb"
     parentFileName = Path.Combine(rootDirectory, parentFileName)
     
+    ' 9.0: a new entity's file has none (8.x kept the last entity's, so a new table's Metadata copied that entity's
+    ' members of the same name, its <Required> on a nullable column too)
     If File.Exists(parentFileName) Then
         partialClass.ExistingFile = New CodeFileParser(parentFileName)
+    Else
+        partialClass.ExistingFile = Nothing
     End If
     
     Dim insertClassMergeStrategy__1 As New InsertClassMergeStrategy(ICSharpCode.NRefactory.SupportedLanguage.VBNet, "Metadata") With _
