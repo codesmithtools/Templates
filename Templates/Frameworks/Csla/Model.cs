@@ -46,10 +46,13 @@ public sealed class Model
             .ToList();
 
         Tables = new List<TableSchema>();
+        var written = Names.Tables(database, exclude);
         foreach (TableSchema table in database.Tables)
         {
             if (Names.Excluded(table, exclude))
                 Notes.Add($"`{table.Name}` is excluded (Exclude).");
+            else if (!written.Contains(table))
+                Notes.Add($"`{table.Name}` is a temporal table's history: the database writes it.");
             else if (!table.HasPrimaryKey)
                 Notes.Add($"`{table.Name}` has no primary key: a business object couldn't save it.");
             else
@@ -210,11 +213,31 @@ public sealed class Model
     private static bool Flag(ColumnSchema column, string name) =>
         bool.TryParse(Convert.ToString(column.ExtendedProperties[name]?.Value), out bool value) && value;
 
+    /// <summary>A key column the database gives a new row: it numbers it, or has a default for it that it works out (a
+    /// sequence's next value, newid()).</summary>
+    public bool KeyFromDatabase(ColumnSchema column) =>
+        column.IsPrimaryKeyMember && !FromParent(column) && (Identity(column) || !column.IsForeignKeyMember && DatabaseDefault(column));
+
     /// <summary>A column the object's user sets: not the database's, nor the parent's.</summary>
-    public bool Settable(ColumnSchema column) => !Generated(column) && !FromParent(column);
+    public bool Settable(ColumnSchema column) => !Generated(column) && !KeyFromDatabase(column) && !FromParent(column);
 
     /// <summary>A key column the application sets: it can change until the object's saved.</summary>
     public bool KeySetOnce(ColumnSchema column) => column.IsPrimaryKeyMember && Settable(column);
+
+    /// <summary>A column of a unique key another table refers to: EF Core takes it as an alternate key, which can't be
+    /// changed after creation either.</summary>
+    public bool AlternateKey(ColumnSchema column) => !column.IsPrimaryKeyMember && Settable(column) && Names.AlternateKey(column, _exclude);
+
+    /// <summary>Whether a column's default is one the database works out (now(), newid()): a new object leaves the column
+    /// empty, and the database fills it in.</summary>
+    public static bool DatabaseDefault(ColumnSchema column) => !Generated(column) && Names.HasDefault(column) && Default(column) == null;
+
+    /// <summary>A column's default where it's a value (true, 5, "en-US"), as C#: a new object starts with it.</summary>
+    public static string Default(ColumnSchema column) => IsList(column) || IsBits(column) ? null : Names.DefaultValue(column);
+
+    /// <summary>The columns a new object has to load a default for: one that isn't what CSLA starts with (0, false, "").</summary>
+    public List<ColumnSchema> Defaults(TableSchema table) => Columns(table).Where(c => Settable(c) && Default(c) is string value &&
+        (Type(c) == "string" ? value != "\"\"" : Type(c).EndsWith("?") || !Regex.IsMatch(value, @"^(false|(\(\w+\))?-?0(\.0+)?[a-zA-Z]*)$"))).ToList();
 
     // ---- read-only lists and name/value lists ----
 
@@ -258,14 +281,26 @@ public sealed class Model
         table.Database.Tables.Cast<TableSchema>().SelectMany(t => t.ForeignKeys.Cast<TableKeySchema>())
             .Any(k => Same(k.PrimaryKeyTable, table) && !(Tables.Any(t => Same(t, k.ForeignKeyTable)) && IsChild(k.ForeignKeyTable) && Same(Parent(k.ForeignKeyTable), table)));
 
-    private static readonly Regex DisplayNames = new("^(name|title|display_?name|description|user_?name|login|code|label)$", RegexOptions.IgnoreCase);
+    private static readonly Regex DisplayNames = new("^(name|title|display[_ ]?name|full[_ ]?name|description|user[_ ]?name|login|code|label)$", RegexOptions.IgnoreCase);
+    private static readonly Regex FirstNames = new("^(first[_ ]?name|given[_ ]?name|forename)$", RegexOptions.IgnoreCase);
+    private static readonly Regex LastNames = new("^(last[_ ]?name|surname|family[_ ]?name)$", RegexOptions.IgnoreCase);
 
     /// <summary>The column a name/value list shows: a text column called Name, Title, ..., or the first text column.</summary>
-    public ColumnSchema DisplayColumn(TableSchema table)
+    public ColumnSchema DisplayColumn(TableSchema table) => DisplayColumns(table).FirstOrDefault();
+
+    /// <summary>The columns a row is shown by: DisplayColumn, or its first and last name.</summary>
+    public List<ColumnSchema> DisplayColumns(TableSchema table)
     {
         var text = Columns(table).Where(c => !c.IsPrimaryKeyMember && Names.Type(c).TrimEnd('?') == "string").ToList();
-        return text.FirstOrDefault(c => DisplayNames.IsMatch(c.Name)) ?? text.FirstOrDefault();
+        if (text.FirstOrDefault(c => DisplayNames.IsMatch(c.Name)) is ColumnSchema named)
+            return new List<ColumnSchema> { named };
+        if (text.FirstOrDefault(c => FirstNames.IsMatch(c.Name)) is ColumnSchema first && text.FirstOrDefault(c => LastNames.IsMatch(c.Name)) is ColumnSchema last)
+            return new List<ColumnSchema> { first, last };
+        return text.Take(1).ToList();
     }
+
+    /// <summary>Those columns' names: Name, or FirstName and LastName.</summary>
+    public string DisplayName(TableSchema table) => And(DisplayColumns(table).Select(c => c.Name));
 
     // ---- names ----
 
@@ -306,19 +341,37 @@ public sealed class Model
 
     private static readonly ConditionalWeakTable<TableSchemaCollection, HashSet<string>> Classes = new();
 
-    // CSLA's own members, which a property can't be
+    // CSLA's own members, and the generated object's methods, which a property can't be
     private static readonly HashSet<string> Reserved = new()
     {
-        "ApplicationContext", "BrokenRulesCollection", "BusinessRules", "EditLevel", "FieldManager", "IsBusy", "IsChild",
-        "IsDeleted", "IsDirty", "IsNew", "IsReadOnly", "IsSavable", "IsSelfBusy", "IsSelfDirty", "IsSelfValid", "IsValid",
-        "Parent", "Identity", "DeletedList", "Count", "Item",
+        "AcceptChanges", "AcceptChangesComplete", "AcceptingChanges", "AddBusinessRules", "AddEventHooks",
+        "AddObjectAuthorizationRules", "ApplicationContext", "ApplyEdit", "BeginEdit", "BindingEdit",
+        "BrokenRulesCollection", "BusinessRules", "BusyChanged", "BypassPropertyChecks", "CancelEdit", "CanExecuteMethod",
+        "CanReadProperty", "CanWriteProperty", "CheckObjectRules", "CheckPropertyRules", "ChildChanged", "Clone",
+        "CopyingState", "CopyState", "CopyStateComplete", "Count", "Create", "CreateChild", "Delete", "DeletedList",
+        "DeleteSelf", "DeleteSelfChild", "Deserialized", "EditChildComplete", "EditLevel", "Fetch", "FetchChild",
+        "FieldManager", "GetBrokenRules", "GetClone", "GetIdValue", "GetProperty", "GetPropertyConvert", "Identity",
+        "Initialize", "Insert", "InsertChild", "IsBusy", "IsChild", "IsDeleted", "IsDirty", "IsNew", "IsPropertyBusy",
+        "IsReadOnly", "IsSavable", "IsSelfBusy", "IsSelfDirty", "IsSelfValid", "IsValid", "Item", "Load", "LoadProperty",
+        "LoadPropertyAsync", "LoadPropertyConvert", "MarkAsChild", "MarkBusy", "MarkClean", "MarkDeleted", "MarkDirty",
+        "MarkIdle", "MarkNew", "MarkOld", "OnAddBusinessRules", "OnChildChanged", "OnCreated", "OnFetched",
+        "OnPropertyChanged", "OnPropertyChanging", "OnSaved", "OnSaving", "Parent", "PropertyChanged", "PropertyChanging",
+        "PropertyHasChanged", "PropertyIsLoading", "ReadProperty", "ReadPropertyConvert", "ReferenceEquals",
+        "RegisterMethod", "RegisterProperty", "RemoveEventHooks", "Save", "SaveAndMergeAsync", "SaveAsync", "Saved",
+        "SetParent", "SetProperty", "SetPropertyConvert", "ToDto", "UndoChanges", "UndoChangesComplete", "UndoingChanges",
+        "UnhandledAsyncException", "Update", "UpdateChild", "ValidationComplete", "WaitForIdle",
     };
 
-    /// <summary>A column's property: the entity's (Names.Property), with Value after a name CSLA has.</summary>
+    /// <summary>A column's property: the entity's (Names.Property), with Value after a name CSLA has (Save: SaveValue).</summary>
     public static string Property(ColumnSchema column)
     {
         string name = Names.Property(column);
-        return Reserved.Contains(name) ? name + "Value" : name;
+        if (!Reserved.Contains(name))
+            return name;
+        string value = name + "Value";
+        for (int i = 2; column.Table.Columns.Cast<ColumnSchema>().Any(c => Names.Property(c) == value); i++)
+            value = name + "Value" + i;
+        return value;
     }
 
     /// <summary>A property's PropertyInfo: OrderIdProperty.</summary>
@@ -376,8 +429,12 @@ public sealed class Model
     {
         string name = Property(column);
         name = char.ToLowerInvariant(name[0]) + name.Substring(1);
-        return Keywords.Contains(name) ? "@" + name : name;
+        return Keywords.Contains(name) ? "@" + name : Locals.Contains(name) ? name + "Value" : name;
     }
+
+    // what the generated methods call their own parameters and variables
+    private static readonly HashSet<string> Locals = new()
+        { "dal", "data", "db", "e", "entity", "model", "parent", "portal", "row", "rows", "transaction", "transactions" };
 
     /// <summary>Parameters for columns: "long orderId, int lineNum".</summary>
     public static string Parameters(IEnumerable<ColumnSchema> columns) => string.Join(", ", columns.Select(c => ParameterType(c) + " " + Parameter(c)));
@@ -397,17 +454,18 @@ public sealed class Model
         if (!Settable(column))
             return attributes;
         string type = Names.Type(column).TrimEnd('?');
+        bool required = !column.AllowDBNull && !DatabaseDefault(column); // the database fills in one it has a default for
         if (IsBits(column))
         {
             // bit(8) takes 8 of them, varbit(8) up to 8
             string count = column.NativeType == "bit" ? "{" + Math.Max(1, column.Size) + "}" : column.Size > 0 ? "{0," + column.Size + "}" : "*";
             string what = column.NativeType == "bit" ? Math.Max(1, column.Size) + " bits" : column.Size > 0 ? "up to " + column.Size + " bits" : "bits";
-            if (!column.AllowDBNull)
+            if (required)
                 attributes.Add("Required");
             attributes.Add($"RegularExpression(\"^([01]{count})?$\", ErrorMessage = \"{{0}} is {what}: 0s and 1s.\")");
             return attributes;
         }
-        if (type == "string" && !column.AllowDBNull)
+        if (type == "string" && required)
             attributes.Add("Required");
         if (type == "string" && column.Size > 0 && column.Size < 1_000_000)
             attributes.Add($"StringLength({column.Size})");
@@ -415,6 +473,19 @@ public sealed class Model
         {
             string max = new string('9', column.Precision - column.Scale) + (column.Scale > 0 ? "." + new string('9', column.Scale) : "");
             attributes.Add($"Range(typeof(decimal), \"-{max}\", \"{max}\", ParseLimitsInInvariantCulture = true)");
+        }
+        // a date that's needed isn't 0001-01-01, what it is until it's set; and SQL Server's datetime starts at 1753
+        if (type is "DateTime" or "DateTimeOffset" or "DateOnly" && (required || column.AllowDBNull))
+        {
+            var (from, to, years) = column.NativeType.ToLowerInvariant() switch
+            {
+                "datetime" when Names.Dialect(column.Table.Database) == "SqlServer" => ("1753-01-01", "9999-12-31T23:59:59.997", "from 1753 on"),
+                "smalldatetime" => ("1900-01-01", "2079-06-06T23:59:00", "from 1900 to 2079"),
+                _ => ("0001-01-02", type == "DateOnly" ? "9999-12-31" : "9999-12-31T23:59:59", ""),
+            };
+            if (required || years.Length > 0)
+                attributes.Add($"Range(typeof({type}), \"{from}\", \"{to}\", ParseLimitsInInvariantCulture = true, ErrorMessage = \"{{0}} is " +
+                    (required ? "required" + (years.Length > 0 ? ", " + years : "") : "a date " + years) + ".\")");
         }
         return attributes;
     }

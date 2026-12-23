@@ -6,6 +6,7 @@
 <%@ Property Name="EfCoreVersion" Type="System.String" Default="10.0.15" Description="The EF Core packages' version." %>
 <%@ Property Name="Provider" Type="System.String" Default="Sqlite" Optional="True" Description="The web app's EF Core provider: Sqlite, SqlServer, PostgreSQL or MySql; another's name for one it isn't wired for (SQLite's package, until you change it)." %>
 <%@ Property Name="DatabaseFile" Type="System.String" Default="" Optional="True" Description="The web app's SQLite database, from its project's folder: copied beside it when it's built." %>
+<%@ Property Name="Temporal" Type="System.Boolean" Default="False" Optional="True" Description="Whether the database has temporal tables: the EF Core DAL then needs SQL Server's provider (IsTemporal)." %>
 <%@ Assembly Name="SchemaExplorer" %>
 <%@ Assembly Src="Names.cs" %>
 <%@ Assembly Src="Model.cs" %>
@@ -54,7 +55,7 @@
 <% if (Kind == "Business") { %>
     <PackageReference Include="Csla" Version="<%= CslaVersion %>" />
 <% } else { %>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="<%= EfCoreVersion %>" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.<%= Temporal ? "SqlServer" : "Relational" %>" Version="<%= EfCoreVersion %>" />
 <% } %>
   </ItemGroup>
 <% } %>

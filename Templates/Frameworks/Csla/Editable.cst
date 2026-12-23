@@ -54,12 +54,16 @@ public partial class <%= name %> : BusinessBase<<%= name %>>
 {
 <% foreach (ColumnSchema column in columns) { %>
     public static readonly PropertyInfo<<%= Model.FieldType(column) %>> <%= Model.Info(column) %> = RegisterProperty<<%= Model.FieldType(column) %>>(nameof(<%= Model.Property(column) %>));
-<% if (Model.Generated(column)) { %>
-    /// <summary><%= Model.Identity(column) ? "The database numbers it when it's saved." : "The database sets it." %></summary>
+<% if (Model.Generated(column) || model.KeyFromDatabase(column)) { %>
+    /// <summary><%= Model.Identity(column) ? "The database numbers it when it's saved." : model.KeyFromDatabase(column) ? "The database gives it when it's saved." : "The database sets it." %></summary>
 <% } else if (model.FromParent(column)) { %>
     /// <summary>Its <%= parent %>'s <%= Model.Property(model.ParentColumn(column)) %>, set when it's saved.</summary>
 <% } else if (model.KeySetOnce(column)) { %>
     /// <summary>Part of its key: set it before it's saved.</summary>
+<% } else if (model.AlternateKey(column)) { %>
+    /// <summary>Another table refers to it (an alternate key): set it before it's saved, it can't be changed after creation.</summary>
+<% } else if (Model.DatabaseDefault(column)) { %>
+    /// <summary>Left as it is, a new one's is the database's default.</summary>
 <% } %>
     [<%= string.Join(", ", model.Attributes(column)) %>]
     public <%= Model.Type(column) %> <%= Model.Property(column) %>
@@ -83,10 +87,10 @@ public partial class <%= name %> : BusinessBase<<%= name %>>
     }
 
 <% } %>
-<% if (key.Any(model.KeySetOnce)) { %>
-    /// <summary>Its key can't change once it's saved.</summary>
+<% var setOnce = columns.Where(c => model.KeySetOnce(c) || model.AlternateKey(c)).ToList(); if (setOnce.Count > 0) { %>
+    /// <summary><%= setOnce.All(model.KeySetOnce) ? "Its key can't change once it's saved." : Model.And(setOnce.Select(Model.Property)) + " can't be changed after creation: other tables refer to " + (setOnce.Count == 1 ? "it." : "them.") %></summary>
     public override bool CanWriteProperty(Csla.Core.IPropertyInfo property) =>
-        (IsNew || !(<%= string.Join(" || ", key.Where(model.KeySetOnce).Select(c => "property == " + Model.Info(c))) %>)) && base.CanWriteProperty(property);
+        (IsNew || !(<%= string.Join(" || ", setOnce.Select(c => "property == " + Model.Info(c))) %>)) && base.CanWriteProperty(property);
 
 <% } %>
 <% if (children.Count > 0) { %>
@@ -116,7 +120,8 @@ public partial class <%= name %> : BusinessBase<<%= name %>>
     /// <summary>Your authorization rules: <c>BusinessRules.AddRule(typeof(<%= name %>), ...)</c>.</summary>
     static partial void OnAddObjectAuthorizationRules(IAddObjectAuthorizationRulesContext context);
 
-    /// <summary>A new object's defaults, after <%= children.Count > 0 ? "its lists are created" : "CSLA's" %>; its rules are checked next.</summary>
+<% var defaults = model.Defaults(Table); %>
+    /// <summary>A new object's defaults, after <%= defaults.Count > 0 ? "its columns'" + (children.Count > 0 ? " and its lists are created" : "") : children.Count > 0 ? "its lists are created" : "CSLA's" %>; its rules are checked next.</summary>
     partial void OnCreated();
 
     /// <summary>After it's loaded from the database<%= children.Count > 0 ? ", with its children" : "" %>.</summary>
@@ -139,6 +144,9 @@ public partial class <%= name %> : BusinessBase<<%= name %>>
 <% } else { %>
     private async Task <%= create %>()
     {
+<% } %>
+<% foreach (ColumnSchema column in defaults) { %>
+        LoadProperty(<%= Model.Info(column) %>, <%= Model.Default(column) %>); // the column's default
 <% } %>
         OnCreated();
         await BusinessRules.CheckRulesAsync();

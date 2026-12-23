@@ -616,13 +616,11 @@ public static class Names
     public static List<string> Default(ColumnSchema column)
     {
         var settings = new List<string>();
-        string text = (System.Convert.ToString(column.ExtendedProperties["CS_Default"]?.Value, CultureInfo.InvariantCulture) ?? "").Trim();
+        string text = Text(column, "CS_Default").Trim();
         string dialect = Dialect(column.Table.Database);
         // MySQL's default is its value, unquoted ('' too: CS_ColumnDefaultIsNull tells it from none), unless
         // DEFAULT_GENERATED says it's an expression (CURRENT_TIMESTAMP, (curdate()))
-        bool value = dialect == "MySQL" &&
-            !(System.Convert.ToString(column.ExtendedProperties["CS_ColumnExtra"]?.Value) ?? "").ToUpperInvariant().Contains("DEFAULT_GENERATED") &&
-            !Regex.IsMatch(text, @"^current_timestamp(\(\d*\))?$", RegexOptions.IgnoreCase);
+        bool value = dialect == "MySQL" && !IsExpression(column, text);
         bool none = text.Length == 0 && !(value && Flag(column, "CS_ColumnDefaultIsNull") == false);
         if (none || IsRowVersion(column) || IsComputed(column) || Flag(column, "CS_IsIdentity") == true)
             return settings;
@@ -637,6 +635,27 @@ public static class Names
                 settings.Add("HasSentinel(" + literal + ")");
         }
         return settings;
+    }
+
+    // MySQL: whether a default is an expression, not the value itself
+    private static bool IsExpression(ColumnSchema column, string text) =>
+        Text(column, "CS_ColumnExtra").ToUpperInvariant().Contains("DEFAULT_GENERATED") ||
+        Regex.IsMatch(text, @"^current_timestamp(\(\d*\))?$", RegexOptions.IgnoreCase);
+
+    /// <summary>A column's default as a C# value of its property's type (5, true, "en-US"), for a form or an object that
+    /// starts with it; null where it's an expression (now()), which the database works out, or there's none.</summary>
+    public static string DefaultValue(ColumnSchema column)
+    {
+        string text = Text(column, "CS_Default").Trim();
+        if (!HasDefault(column) || IsRowVersion(column) || IsComputed(column) || Flag(column, "CS_IsIdentity") == true)
+            return null;
+        bool value = Dialect(column.Table.Database) == "MySQL" && !IsExpression(column, text);
+        if (!value) // PostgreSQL's 'en-US'::character varying, '5'::numeric
+            text = Regex.Replace(Unwrap(text), @"::[\w\s""\.]+(\([\d,\s]+\))?$", "");
+        var type = ClrType(column);
+        if (!value && type != typeof(string) && Regex.Match(text, @"^'([^']*)'$") is { Success: true } quoted)
+            text = quoted.Groups[1].Value;
+        return DefaultLiteral(text, type, value).Literal;
     }
 
     // An extended property that's true or false, or null where the provider gives none; and one that's text, or ""

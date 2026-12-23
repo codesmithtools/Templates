@@ -272,7 +272,7 @@ public static class Web
             attributes.Add("Kind=\"ValueKind." + valueKind + "\"");
             if (kind is Web.Kind.Decimal or Web.Kind.Money && Web.Scale(column) > 0)
                 attributes.Add("Scale=\"" + Web.Scale(column) + "\"");
-            if (Model.Identity(column))
+            if (model.KeyFromDatabase(column))
                 attributes.Add("PendingText=\"Assigned when it's saved\"");
             else if (Names.IsComputed(column))
                 attributes.Add("Hint=\"The database computes it.\"");
@@ -280,10 +280,14 @@ public static class Web
         }
         if (!compact && Web.Span(model, column) != 2)
             attributes.Add("Span=\"" + Web.Span(model, column) + "\"");
-        if (!column.AllowDBNull && kind != Web.Kind.Bool)
+        if (!column.AllowDBNull && kind != Web.Kind.Bool && !Model.DatabaseDefault(column))
             attributes.Add("Required");
         if (model.KeySetOnce(column))
             attributes.Add("KeySetOnce");
+        else if (model.AlternateKey(column) && !compact)
+            attributes.Add("Help=\"An alternate key: it can't be changed after creation.\"");
+        else if (Model.DatabaseDefault(column) && !compact)
+            attributes.Add("Help=\"Left empty, a new one gets the database's default.\"");
         switch (kind)
         {
             case Web.Kind.Lookup:
@@ -357,9 +361,38 @@ public static class Web
     public static bool ParsesRoute(ColumnSchema column) =>
         RouteParameter(column).Type == "string?" && Model.ParameterType(column) != "string";
 
-    /// <summary>A key's route: {OrderId:long}/{LineNum:int}.</summary>
-    public static string RouteTemplate(IEnumerable<ColumnSchema> key) =>
-        string.Join("/", key.Select(c => "{" + Model.Property(c) + RouteParameter(c).Constraint + "}"));
+    /// <summary>A key's route: {KeyOrderId:long}/{KeyLineNum:int}.</summary>
+    public static string RouteTemplate(IEnumerable<ColumnSchema> key, string prefix = "Key") =>
+        string.Join("/", key.Select(c => "{" + prefix + Model.Property(c) + RouteParameter(c).Constraint + "}"));
+
+    /// <summary>A key column's parameter in its page: KeyOrderId, as a page has names of its own (Name, Title, Model).</summary>
+    public static string KeyParameter(ColumnSchema column) => "Key" + Model.Property(column);
+
+    /// <summary>Whether a row's key is one text column, whose value can be a word the addresses have (new): such a row's
+    /// page is at /categories/by-key/new.</summary>
+    public static bool KeyIsText(TableSchema table) =>
+        Model.Key(table) is { Count: 1 } key && Model.ParameterType(key[0]) == "string";
+
+    /// <summary>A row's page's address, as an interpolated string's text: orders/{Url.Segment(row.OrderId)}.</summary>
+    public static string Address(TableSchema table, string row)
+    {
+        var key = Model.Key(table);
+        string first = row + "." + Model.Property(key[0]);
+        return Route(table) + "/" + (KeyIsText(table) ? "{(string.Equals(" + first + ", \"new\", StringComparison.OrdinalIgnoreCase) ? \"by-key/\" : \"\")}" : "") +
+            string.Join("/", key.Select(c => "{Url.Segment(" + row + "." + Model.Property(c) + ")}"));
+    }
+
+    // what a list page has already (ListPage.cs, the page's own)
+    private static readonly HashSet<string> ListNames = new()
+    {
+        "ApplicationContext", "Assets", "Authentication", "CanCreate", "Counts", "EditableType", "Environment", "Filter", "Filtered",
+        "FilterNames", "HiddenColumns", "LoggerFactory", "Lookup", "MoreColumns", "Navigation", "Pick", "Portals", "Problem",
+        "Refreshing", "RendererInfo", "Root", "RowHref", "Rows", "Site", "Url", "ValueKind",
+    };
+
+    /// <summary>A filter's property in its list's page: its column's (CategoryId), with Filter after a name the page has.</summary>
+    public static string FilterProperty(ColumnSchema column) =>
+        ListNames.Contains(Model.Property(column)) ? Model.Property(column) + "Filter" : Model.Property(column);
 
     // ---- words ----
 

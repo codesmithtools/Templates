@@ -61,7 +61,7 @@ table refers to.
 | Table | Editable | Children | Read-only list | Count | Name/value list |
 | --- | --- | --- | --- | --- | --- |
 <% foreach (TableSchema table in model.Tables.Where(t => !model.IsChild(t))) { %>
-| <%= table.Name %> | `<%= Model.Class(table) %>` | <%= Model.And(model.ChildrenOf(table).Select(c => "`" + model.ChildListProperty(c) + "`")) %> | `<%= Model.ListName(table) %>` of `<%= Model.InfoName(table) %>`: all<%= string.Concat(model.ListCriteria(table).Select(c => ", by " + string.Join(" and ", c.Columns.Select(Model.Property)))) %> | `<%= Model.CountName(table) %>` | <%= model.HasNameValueList(table) ? "`" + Model.NameValueListName(table) + "` (" + model.DisplayColumn(table).Name + ")" : "" %> |
+| <%= table.Name %> | `<%= Model.Class(table) %>` | <%= Model.And(model.ChildrenOf(table).Select(c => "`" + model.ChildListProperty(c) + "`")) %> | `<%= Model.ListName(table) %>` of `<%= Model.InfoName(table) %>`: all<%= string.Concat(model.ListCriteria(table).Select(c => ", by " + string.Join(" and ", c.Columns.Select(Model.Property)))) %> | `<%= Model.CountName(table) %>` | <%= model.HasNameValueList(table) ? "`" + Model.NameValueListName(table) + "` (" + model.DisplayName(table) + ")" : "" %> |
 <% } %>
 <% if (model.Tables.Any(model.IsChild)) { %>
 
@@ -84,7 +84,7 @@ with a grid for each of its children.
 | Page | List | Editor | Grids |
 | --- | --- | --- | --- |
 <% foreach (TableSchema table in model.Tables.Where(t => !model.IsChild(t))) { %>
-| <%= Web.Title(table) %> | `/<%= Web.Route(table) %>` | `/<%= Web.Route(table) %>/<%= Web.RouteTemplate(Model.Key(table)) %>` | <%= Model.And(model.DescendantsOf(table).Select(c => "`" + Web.Grid(c) + "`")) %> |
+| <%= Web.Title(table) %> | `/<%= Web.Route(table) %>` | `/<%= Web.Route(table) %>/<%= Web.RouteTemplate(Model.Key(table), "") %>` | <%= Model.And(model.DescendantsOf(table).Select(c => "`" + Web.Grid(c) + "`")) %> |
 <% } %>
 <% var notes = model.Notes.Distinct().ToList(); if (notes.Count > 0) { %>
 
@@ -208,12 +208,18 @@ private void Generate(Model model)
 
     // a project file for each, where there isn't one yet: a new database's projects build as they are
     var (provider, database) = Database(webProject);
+    var temporal = Names.Tables(SourceDatabase, Exclude).Where(Names.IsTemporal).Select(t => t.Name).ToList();
     foreach (var (kind, project) in new[] { ("Business", ".Business"), ("Dal", ".Dal"), ("EfCore", ".Dal.EfCore"), ("Web", ".Web") })
     {
         string file = Path.Combine(OutputDirectory, Namespace + project, Namespace + project + ".csproj");
         if (File.Exists(file))
+        {
+            if (kind == "EfCore" && temporal.Count > 0 && !File.ReadAllText(file).Contains("EntityFrameworkCore.SqlServer"))
+                Warning($"{Model.And(temporal)} {(temporal.Count == 1 ? "is a temporal table" : "are temporal tables")}, which {Namespace}{project} can't build without SQL Server's provider: dotnet add {Namespace}{project} package Microsoft.EntityFrameworkCore.SqlServer --version {EfCoreVersion}");
             continue;
+        }
         var template = Create<ProjectTemplate>();
+        template.Temporal = temporal.Count > 0;
         template.Kind = kind;
         template.Namespace = Namespace;
         template.TargetFramework = TargetFramework;
@@ -251,9 +257,9 @@ private void Generate(Model model)
 // Problems), as Model.md lists them too.
 private void Warn(Model model)
 {
-    var keyless = SourceDatabase.Tables.Cast<TableSchema>().Where(t => !t.HasPrimaryKey && !Names.Excluded(t, Exclude)).Select(t => t.Name).ToList();
+    var keyless = Names.Tables(SourceDatabase, Exclude).Where(t => !t.HasPrimaryKey).Select(t => t.Name).ToList();
     if (keyless.Count > 0)
-        Warning(Model.And(keyless) + (keyless.Count == 1 ? " has" : " have") + " no primary key: no business objects or pages, as an object couldn't save a row (its EF Core entity is there, keyless).");
+        Warning(Model.And(keyless) + (keyless.Count == 1 ? " has" : " have") + " no primary key: no business objects or pages, as an object couldn't save a row (" + (keyless.Count == 1 ? "its EF Core entity is" : "their EF Core entities are") + " there, keyless).");
     var views = SourceDatabase.Views.Cast<ViewSchema>().Select(v => v.Name).ToList();
     if (views.Count > 0)
         Warning("The " + (views.Count == 1 ? "view " : "views ") + Model.And(views) + (views.Count == 1 ? " has" : " have") + " no business objects or pages: Csla.cst generates from tables (a read-only list of a view is yours to add).");
@@ -284,7 +290,7 @@ private void Warn(Model model)
         foreach (string type in new[] { Model.Class(table), model.IsChild(table) ? Model.ChildList(table) : Model.InfoName(table) }.Where(shellTypes.Contains))
             Warning($"{Model.Possessive(table.Name)} {type} has the name of a type of the web app's shell (Components/): its pages won't build until you rename the shell's {type}, or exclude the table.");
     // the columns a form can't edit: kept as they are when a row's saved
-    var unmapped = model.Tables.SelectMany(t => t.Columns.Cast<ColumnSchema>().Where(c => !Names.Mapped(c)).Select(c => $"{t.Name}.{c.Name} ({c.NativeType})")).ToList();
+    var unmapped = model.Tables.SelectMany(t => t.Columns.Cast<ColumnSchema>().Where(c => !Names.Mapped(c) && !Names.Period(t).Contains(c)).Select(c => $"{t.Name}.{c.Name} ({c.NativeType})")).ToList();
     if (unmapped.Count > 0)
         Warning(Model.And(unmapped) + (unmapped.Count == 1 ? " has" : " have") + " no .NET type: no property, as EF Core can't map one (map it in a partial class of your own); a save leaves it as it is.");
     var notOnForm = model.Tables.SelectMany(t => model.Columns(t).Where(c => model.Settable(c) && Web.KindOf(model, c) == Web.Kind.Unsupported)

@@ -20,6 +20,10 @@
 
     private string Text => Info.Value switch
     {
+        // not set yet: 0001-01-01
+        DateTime d when d == default => "",
+        DateTimeOffset d when d == default => "",
+        DateOnly d when d == default => "",
         DateTime d => d.ToString(Format, CultureInfo.InvariantCulture),
         DateTimeOffset d => d.ToString(Format, CultureInfo.InvariantCulture),
         DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

@@ -71,12 +71,12 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
     public async Task<List<<%= dto %>>> Fetch<%= c.Name %>Async(<%= Model.Parameters(c.Columns) %>) =>
         await db.<%= set %>.AsNoTracking().Where(e => <%= Equal(c.Columns) %>)<%= order %>.Select(AsDto).ToListAsync();
 <% } %>
-<% if (model.HasNameValueList(Table)) { var display = model.DisplayColumn(Table); %>
+<% if (model.HasNameValueList(Table)) { var display = model.DisplayColumns(Table); %>
 
     public async Task<List<KeyValuePair<<%= Model.ParameterType(key[0]) %>, string>>> FetchNameValuesAsync() =>
-        (await db.<%= set %>.AsNoTracking().OrderBy(e => e.<%= Names.Property(display) %>).ThenBy(e => e.<%= Names.Property(key[0]) %>)
-            .Select(e => new { Key = e.<%= Names.Property(key[0]) %>, Value = e.<%= Names.Property(display) %> }).ToListAsync())
-        .Select(e => new KeyValuePair<<%= Model.ParameterType(key[0]) %>, string>(e.Key, e.Value<%= display.AllowDBNull ? " ?? \"\"" : "" %>)).ToList();
+        (await db.<%= set %>.AsNoTracking().<%= string.Concat(display.Append(key[0]).Select((c, i) => (i == 0 ? "OrderBy" : ".ThenBy") + "(e => e." + Names.Property(c) + ")")) %>
+            .Select(e => new { Key = e.<%= Names.Property(key[0]) %>, Value = <%= display.Count == 1 ? "e." + Names.Property(display[0]) : "(" + string.Join(" + \" \" + ", display.Select(c => "e." + Names.Property(c))) + ").Trim()" %> }).ToListAsync())
+        .Select(e => new KeyValuePair<<%= Model.ParameterType(key[0]) %>, string>(e.Key, e.Value<%= display.Count == 1 && display[0].AllowDBNull ? " ?? \"\"" : "" %>)).ToList();
 <% } %>
 <% } %>
 
@@ -85,7 +85,9 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
         var entity = new <%= entity %>
         {
 <% foreach (ColumnSchema column in Names.Columns(Table)) { %>
-<% if (included.Contains(column) && !Model.Generated(column)) { %>
+<% if (included.Contains(column) && (model.Settable(column) || model.FromParent(column)) && Names.Required(column) != "" && Model.DatabaseDefault(column) && Names.Type(column) == "string") { %>
+            <%= Names.Property(column) %> = data.<%= Model.Property(column) %> is "" ? null! : data.<%= Model.Property(column) %>, // empty: the database's default
+<% } else if (included.Contains(column) && (model.Settable(column) || model.FromParent(column))) { %>
             <%= Names.Property(column) %> = data.<%= Model.Property(column) %>,
 <% } else if (Names.Required(column) != "") { %>
             <%= Names.Property(column) %> = default!, // <%= included.Contains(column) ? "the database's" : "excluded: set it in OnInserting" %>
@@ -105,7 +107,7 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
 <% if (rowVersion != null) { %>
         db.Entry(entity).Property(e => e.<%= Names.Property(rowVersion) %>).OriginalValue = data.<%= Model.Property(rowVersion) %>; // as it was read
 <% } %>
-<% foreach (ColumnSchema column in included.Where(c => !c.IsPrimaryKeyMember && !Model.Generated(c))) { %>
+<% foreach (ColumnSchema column in included.Where(c => !c.IsPrimaryKeyMember && !Model.Generated(c) && !model.AlternateKey(c))) { %>
         entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %>;
 <% } %>
         OnUpdating(data, entity);

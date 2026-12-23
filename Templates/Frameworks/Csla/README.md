@@ -25,6 +25,19 @@ It has a page for each root's list and one to edit it, with its children in grid
 
 CSLA 10 (9 too: set `CslaVersion`), .NET 10, nullable.
 
+## Before you point this at real data
+
+What it generates is for your own machine until you've done these:
+
+- **Nobody signs in.** The top bar's switcher picks the user (Admin or Clerk) for the demo. Anyone who can open the web
+  app can read, change and delete every row. Add authentication, take the switcher out (`Components/Layout/`), and give
+  your objects authorization rules (`OnAddObjectAuthorizationRules`).
+- **Only a rowversion stops two people from overwriting each other.** A table without one (or a table of a database
+  other than SQL Server) keeps the last save.
+- **A list fetches the whole table.** Search, sort and pages work on what's in memory. For a big table, add a fetch with
+  criteria of your own to the list and its DAL.
+- **Try it on a copy first**, as a user who may only do what the app needs.
+
 ## What each table becomes
 
 The keys say. A table whose key starts with another's (`LineItem`'s key is `OrderId, LineNum`), or whose rows go when
@@ -55,7 +68,12 @@ not `Customer`'s, from any database (a database gives its foreign keys in an ord
   split at the words the schema knows (its tables' names, its other names' words) and a few common ones (`id`, `name`,
   `date`, `price`...): "Ship city", "Product ID". The pages' labels and titles are split the same way.
 - The database's own columns (an identity, a computed column, a rowversion) are read-only, and saving loads them. A key
-  the application sets can't change once it's saved (`CanWriteProperty`).
+  the application sets can't change once it's saved (`CanWriteProperty`), nor can a unique key other tables refer to
+  (`Employee.Code`): EF Core takes it as an alternate key.
+- A new object starts with its columns' defaults (`DEFAULT 1`, `'draft'`). A default the database works out
+  (`sysutcdatetime()`) is its own to give: leave the property as it is. A key with a default (a sequence's next value)
+  is the database's too.
+- A date the column needs, with no default, is a rule: it isn't saved as 0001-01-01. Set yours in `OnCreated`.
 - A root saves with its children, and theirs, in one transaction. Deleting a root deletes its children's rows first.
 - The data portal gets everything by dependency injection: `[Inject]` the DAL's interface, `IChildDataPortal<T>` for
   children. `AddCsla()` and `AddPetShopDal(options => options.UseSqlite(...))` (or `UseSqlServer`, `UseNpgsql`, ...)
@@ -194,6 +212,9 @@ each table became.
 | Composite keys, keys the database numbers, keys the app sets, a rowversion | Supported. |
 | MySQL's unsigned keys (`BIGINT UNSIGNED`), `DateOnly` and other keys a route has no type for | Supported: the page parses the address, and another address is a row that isn't there. |
 | A junction table (`GroupMember`), a table whose rows go with another's (`ON DELETE CASCADE`) | A child of the table its key starts with, or whose deletes cascade to it. |
+| A SQL Server temporal table | Supported: its period is the database's, and its history table is left out. A project written before the table was temporal needs SQL Server's EF Core package: generating says how. |
+| A table with triggers | Supported (`HasTrigger`). |
+| A column named as something CSLA has (`Save`, `Parent`) | Its property gets `Value` after it (`SaveValue`). |
 | A key of a table to itself (`ParentId`) | A lookup of the same table. |
 | PostgreSQL enums, MySQL `ENUM` and `SET` | A select, or check boxes for a `SET`. |
 | PostgreSQL arrays (`text[]`, `int[]`) | A list, one item a line. A two-dimensional array's value can't be read (Npgsql reads `string[]`): its table's list and pages fail. |

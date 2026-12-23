@@ -17,7 +17,6 @@
     string info = Model.InfoName(Table);
     string page = Web.ListPage(Table);
     string route = Web.Route(Table);
-    var key = Model.Key(Table);
     var columns = Web.ListColumns(model, Table);
     // a filter for each fetch by a foreign key of one column to a table with a name/value list
     var queryable = new[] { "string", "int", "long", "Guid", "bool", "decimal", "double", "float", "DateTime" };
@@ -40,7 +39,7 @@
 <% foreach (var filter in filters) { var column = filter.Columns[0]; var lookup = Web.LookupOf(model, column); string label = Web.Singular(lookup); %>
         <div class="filter">
             <span><%= label %></span>
-            <LookupPicker Items="<%= Web.LookupField(lookup) %>" Value="<%= Model.Property(column) %>" ValueChanged="value => Pick(nameof(<%= Model.Property(column) %>), value)"
+            <LookupPicker Items="<%= Web.LookupField(lookup) %>" Value="<%= Web.FilterProperty(column) %>" ValueChanged="value => Pick(nameof(<%= Web.FilterProperty(column) %>), value)"
                           AllowNone NoneText="Every <%= label.ToLowerInvariant() %>" Placeholder="Every <%= label.ToLowerInvariant() %>" AriaLabel="<%= label %>" />
         </div>
 <% } %>
@@ -55,7 +54,7 @@
 
 @code {
 <% foreach (var filter in filters) { var column = filter.Columns[0]; %>
-    [SupplyParameterFromQuery(Name = "<%= Web.Camel(Model.Property(column)) %>")] public <%= Model.ParameterType(column) %>? <%= Model.Property(column) %> { get; set; }
+    [SupplyParameterFromQuery(Name = "<%= Web.Camel(Web.FilterProperty(column)) %>")] public <%= Model.ParameterType(column) %>? <%= Web.FilterProperty(column) %> { get; set; }
 <% } %>
 <% foreach (TableSchema lookup in lookups) { %>
     private IReadOnlyDictionary<object, string>? <%= Web.LookupField(lookup) %>;
@@ -66,14 +65,14 @@
     protected override Type EditableType => typeof(<%= name %>);
 <% if (filters.Count == 1) { %>
 
-    protected override object? Filter => <%= Model.Property(filters[0].Columns[0]) %>;
+    protected override object? Filter => <%= Web.FilterProperty(filters[0].Columns[0]) %>;
 
-    protected override string[] FilterNames => ["<%= Web.Camel(Model.Property(filters[0].Columns[0])) %>"];
+    protected override string[] FilterNames => ["<%= Web.Camel(Web.FilterProperty(filters[0].Columns[0])) %>"];
 <% } else if (filters.Count > 1) { %>
 
-    protected override object? Filter => <%= string.Join(" && ", filters.Select(f => Model.Property(f.Columns[0]) + " is null")) %> ? null : (<%= string.Join(", ", filters.Select(f => Model.Property(f.Columns[0]))) %>);
+    protected override object? Filter => <%= string.Join(" && ", filters.Select(f => Web.FilterProperty(f.Columns[0]) + " is null")) %> ? null : (<%= string.Join(", ", filters.Select(f => Web.FilterProperty(f.Columns[0]))) %>);
 
-    protected override string[] FilterNames => [<%= string.Join(", ", filters.Select(f => "\"" + Web.Camel(Model.Property(f.Columns[0])) + "\"")) %>];
+    protected override string[] FilterNames => [<%= string.Join(", ", filters.Select(f => "\"" + Web.Camel(Web.FilterProperty(f.Columns[0])) + "\"")) %>];
 <% } %>
 <% if (lookups.Count > 0) { %>
 
@@ -89,11 +88,11 @@
     {
         var portal = Portals.GetPortal<<%= Model.ListName(Table) %>>();
 <% foreach (var filter in filters) { var column = filter.Columns[0]; %>
-        if (<%= Model.Property(column) %> is <%= Model.ParameterType(column) %> <%= Model.Parameter(column) %>)
+        if (<%= Web.FilterProperty(column) %> is <%= Model.ParameterType(column) %> <%= Model.Parameter(column) %>)
             return await portal.FetchAsync(<%= Model.Parameter(column) %>);
 <% } %>
         return await portal.FetchAsync();
     }
 
-    public override string RowHref(<%= info %> row) => $"<%= route %>/<%= string.Join("/", key.Select(c => "{Url.Segment(row." + Model.Property(c) + ")}")) %>";
+    public override string RowHref(<%= info %> row) => $"<%= Web.Address(Table, "row") %>";
 }
