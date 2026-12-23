@@ -42,7 +42,7 @@ public override void Render(TextWriter writer)
     Progress.PerformStep();
 
     Page(Create<OverviewTemplate>(), Path.Combine(output, "index.html"));
-    if (site.IsSqlServer)
+    if (ShowServer && site.IsSqlServer)
         Page(Create<ServerTemplate>(), Path.Combine(output, "server.html"));
     foreach (TableSchema table in site.Tables)
     {
@@ -78,7 +78,7 @@ private void Page(CodeTemplate page, string file)
 {
     CopyPropertiesTo(page);
     page.SetProperty("DocumentationTitle", string.IsNullOrWhiteSpace(DocumentationTitle) ? SourceDatabase.Name : DocumentationTitle);
-    page.SetProperty("ServerName", string.IsNullOrWhiteSpace(ServerName) ? Server() : ServerName);
+    page.SetProperty("ServerName", !ShowServer ? null : string.IsNullOrWhiteSpace(ServerName) ? Server() : ServerName);
     page.RenderToFile(file, true);
     _written.Add(Path.GetFullPath(file));
     Progress.PerformStep();

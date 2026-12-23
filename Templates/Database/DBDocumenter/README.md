@@ -30,6 +30,7 @@ Properties). Optional:
 - `DocumentationTitle`: the documentation's title (default: the database's name).
 - `ServerName`: the server's name, shown on the pages (default: the server the connection string names, with its
   port, or the file it opens: `PetShop.db3`).
+- `ShowServer`: `False` leaves the server out (its name, and SQL Server's server page), for a site others can read.
 
 Descriptions are the database's own (`CS_Description`: SQL Server's `MS_Description`, the comments of PostgreSQL,
 MySQL and Oracle).

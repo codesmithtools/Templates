@@ -19,6 +19,8 @@ Open `Generated/README.md`. GitHub and VS Code's Markdown preview draw the diagr
   the views and procedures that use it.
 - **A view's or procedure's page:** its columns or parameters, the tables it uses, and its SQL (GitHub highlights
   it). PetShop's SQLite database has neither, so there are none here.
+- A table, view or procedure that's gone takes its page with it: the next `cs generate` removes it, and `cs check`
+  says it's out of date.
 - Each page starts with breadcrumbs and ends with links to the pages before and after it.
 - Descriptions are the database's own (`CS_Description`: SQL Server's `MS_Description`, the comments of PostgreSQL,
   MySQL and Oracle).
