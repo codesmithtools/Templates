@@ -173,6 +173,7 @@
         DbmlGenerator generator = new DbmlGenerator(settings);
         generator.SchemaItemProcessed += new EventHandler<SchemaItemProcessedEventArgs>(OnSchemaItemProcessed);
         Database db = generator.Create(SourceDatabase);
+        UseSqlServerConnection(db);
 
         // 9.0: the dbml with the default values the next run reads it with (the generator fills them in only for a dbml
         // it read), so a new project's first run writes what every run after it does: 8.x added Mode="ConnectionString"
@@ -194,6 +195,38 @@
         Response.WriteLine("Generate Time: " + watch.ElapsedMilliseconds + " ms");
     }
     
+    // 9.0: the dbml's connection string is the application's, for SQL Server. The generator gives a new dbml the source
+    // database's, which is no such thing when the schema comes from a snapshot, SQL scripts or another database: the
+    // dbml gets one to fill in instead. One it already has is kept.
+    private void UseSqlServerConnection(Database db)
+    {
+        string connectionString = db.Connection.ConnectionString;
+        if (string.IsNullOrEmpty(connectionString) || SourceDatabase == null)
+            return;
+        bool isTheSources = connectionString == SourceDatabase.ConnectionString;
+        if (!connectionString.StartsWith("Path=", StringComparison.OrdinalIgnoreCase) && (!isTheSources || IsForSqlServer(connectionString)))
+            return;
+
+        db.Connection.ConnectionString = "Data Source=(local);Initial Catalog=" + SourceDatabase.Name + ";Integrated Security=True";
+        Warning(Path.GetFileName(DbmlFile) + " needs your SQL Server's connection string: the source it's generated from only has the schema. "
+            + "Replace \"" + db.Connection.ConnectionString + "\" in its <Connection> element; it's kept from then on.");
+    }
+
+    private bool IsForSqlServer(string connectionString)
+    {
+        string provider = SourceDatabase.Provider == null ? "" : SourceDatabase.Provider.Name;
+        if (provider.StartsWith("MySQL", StringComparison.OrdinalIgnoreCase) || provider.StartsWith("SQLite", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            return new System.Data.SqlClient.SqlConnectionStringBuilder(connectionString).DataSource.Length > 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     private void OnSchemaItemProcessed(object sender, SchemaItemProcessedEventArgs e)
     {
         this.Progress.PerformStep();
