@@ -27,7 +27,7 @@ namespace <%= Namespace %>.Dal;
 public sealed partial record <%= dto %>
 {
 <% foreach (ColumnSchema column in model.Columns(Table)) { %>
-    public <%= Names.Required(column) %><%= Model.DtoType(column) %> <%= Model.Property(column) %> { get; init; }
+    public <%= Names.Required(column) %><%= Model.DtoType(column) %> <%= Model.Property(column) %> { get; init; }<%= Names.Initial(column) %>
 <% } %>
 }
 

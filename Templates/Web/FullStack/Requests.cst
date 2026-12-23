@@ -34,7 +34,8 @@ public static partial class <%= ApiName %>Api
         services.AddOpenApi(options => options.AddSchemaTransformer((schema, context, _) =>
         {
             // a property that has to be sent is nullable in C#, to know it wasn't; not in JSON
-            if (context.JsonPropertyInfo?.AttributeProvider?.IsDefined(typeof(RequiredAttribute), false) == true)
+            if (context.JsonPropertyInfo?.AttributeProvider is { } property &&
+                (property.IsDefined(typeof(RequiredAttribute), false) || property.IsDefined(typeof(System.Diagnostics.CodeAnalysis.DisallowNullAttribute), false)))
                 schema.Type &= ~JsonSchemaType.Null;
             return Task.CompletedTask;
         }));
@@ -71,6 +72,8 @@ public static partial class <%= ApiName %>Api
             string name = Regex.Match(path, @"^\w+").Value;
             var property = context.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>()?.RequestType?.GetProperties()
                 .FirstOrDefault(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name).Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (property?.IsDefined(typeof(System.Diagnostics.CodeAnalysis.DisallowNullAttribute), false) == true && json.InnerException == null)
+                return Invalid(path, "Send a value or leave this field out. It can't be null.");
             if (property != null && json.InnerException is not JsonException)
                 return Invalid(path, Takes(Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType));
             return TypedResults.Problem("The request's body isn't JSON the API reads" +

@@ -19,10 +19,17 @@ public partial class <%= Names.Entity(Table) %>
 {
 <% foreach (ColumnSchema column in Table.Columns) { if (!Names.Mapped(column)) { %>
     // <%= Names.Property(column) %> (<%= column.NativeType %>): <%= Names.Unmapped(column) %>
-<% continue; } if (Names.Comment(column.Description).Length > 0) { %>
+<% continue; } string property = Names.Property(column); bool backing = Names.NeedsBackingField(column);
+   if (backing) { %>
+    private <%= Names.Type(column) %>? _<%= property %>;
+<% } if (Names.Comment(column.Description).Length > 0) { %>
     /// <summary><%= Names.Comment(column.Description) %></summary>
 <% } %>
-    public <%= Names.Required(column) %><%= Names.Type(column) %> <%= Names.Property(column) %> { get; set; }<%= Names.Initial(column) %>
+<% if (backing) { %>
+    public <%= Names.Type(column) %> <%= property %> { get => _<%= property %> ?? default; set => _<%= property %> = value; }
+<% } else { %>
+    public <%= Names.Required(column) %><%= Names.Type(column) %> <%= property %> { get; set; }<%= Names.Initial(column) %>
+<% } %>
 <% } %>
 <% foreach (TableKeySchema key in Table.ForeignKeys) { if (!Names.Related(key, Exclude)) continue; %>
 

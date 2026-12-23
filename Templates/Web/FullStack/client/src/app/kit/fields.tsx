@@ -86,8 +86,8 @@ function ListInput({ id, field, items, onChange, invalid, disabled, describedBy 
 }
 
 /** A field's input, by its kind: a reference's combobox, a switch, a number, a date, a select, chips, text. */
-export function FieldInput(props: InputProps & { describedBy?: string; reference?: { table: string; column: string } }) {
-  const { id, table, field, value, onChange, invalid, disabled, reference, describedBy } = props;
+export function FieldInput(props: InputProps & { creating?: boolean; describedBy?: string; reference?: { table: string; column: string } }) {
+  const { id, table, field, creating, value, onChange, invalid, disabled, reference, describedBy } = props;
   const Custom = customize().inputs?.[`${table.name}.${field.name}`];
   if (Custom) return <Custom {...props} />;
 
@@ -114,10 +114,10 @@ export function FieldInput(props: InputProps & { describedBy?: string; reference
       return <ListInput id={id} field={field} items={items} onChange={onChange} invalid={invalid} disabled={disabled} describedBy={describedBy} />;
     }
     case "boolean":
-      if (field.nullable)
+      if (field.nullable || (creating && field.defaulted && field.default === undefined))
         return (
           <div className="segmented" role="radiogroup" aria-labelledby={id + "-label"}>
-            {([[true, "Yes"], [false, "No"], [null, "Not set"]] as const).map(([option, label]) => (
+            {([[true, "Yes"], [false, "No"], [null, creating && field.defaulted && field.default === undefined ? "Default" : "Not set"]] as const).map(([option, label]) => (
               <button key={label} type="button" role="radio" aria-checked={value === option} className={cx("segmented__option", value === option && "is-on")} onClick={() => onChange(option)} disabled={disabled}>
                 {label}
               </button>
@@ -206,7 +206,7 @@ export function FormField({ table, field, value, values, onChange, error, disabl
   const counted = field.maxLength !== undefined && !readOnly && !reference;
   const ratio = counted ? text.length / field.maxLength! : 0;
   const described = field.help ?? (reference ? `Refers to ${tableNamed(reference.table)?.singular.toLowerCase() ?? reference.table}` : describeField(field));
-  const help = creating && field.defaulted && field.kind !== "boolean" ? (described ? described + " · " : "") + "empty: the database's default" : described;
+  const help = creating && field.defaulted && field.kind !== "boolean" && !(field.nullable && field.default !== undefined) ? (described ? described + " · " : "") + "empty: the database's default" : described;
   const wide = field.kind === "multiline" || field.kind === "json" || field.kind === "binary";
   return (
     <div className={cx("field", wide && "field--wide", error && "has-error")}>
@@ -218,7 +218,7 @@ export function FormField({ table, field, value, values, onChange, error, disabl
         {field.key && <span className="field__tag"><Icon name="key" size={11} />Key</span>}
       </div>
       {readOnly ?? (
-        <FieldInput id={id} table={table} field={field} value={value} values={values} onChange={onChange} invalid={!!error} disabled={disabled}
+        <FieldInput id={id} table={table} creating={creating} field={field} value={value} values={values} onChange={onChange} invalid={!!error} disabled={disabled}
           describedBy={`${id}-note`} reference={reference} />
       )}
       <div className="field__bottom" id={`${id}-note`}>

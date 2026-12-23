@@ -102,7 +102,15 @@ public sealed record <%= create %>
 <% foreach (ColumnSchema column in Web.Creates(Table)) { foreach (string check in Web.Checks(column, Ui.Label(column), true, Exclude)) { %>
     <%= check %>
 <% } %>
+<% string initial = Web.CreateDefault(column);
+   if (initial != null && (column.AllowDBNull || Web.IsValueType(column))) { %>
+    public <%= Web.ApiType(column) %> <%= Names.Property(column) %> { get; init; } = <%= initial %>;
+<% } else if (Web.Optional(column) && !Web.AcceptsNullOnCreate(column)) { %>
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    public <%= Web.RequestType(column) %> <%= Names.Property(column) %> { get; init => field = value ?? throw new System.Text.Json.JsonException(); }<%= initial == null ? "" : " = " + initial + ";" %>
+<% } else { %>
     public <%= Web.RequestType(column) %> <%= Names.Property(column) %> { get; init; }
+<% } %>
 <% } %>
 
     public <%= entityType %> <%= Web.ToEntity(Table) %>()
@@ -112,22 +120,20 @@ public sealed record <%= create %>
 <% foreach (ColumnSchema column in Names.Columns(Table)) { string property = Names.Property(column); %>
 <% if (!Web.Creates(Table).Contains(column)) { if (Names.Required(column) != "") { %>
             <%= property %> = null!, // the database's
-<% } } else if (!Web.Optional(column)) { %>
+<% } } else if (Web.CreateDefault(column) != null) { %>
+            <%= property %> = <%= property %><%= !column.AllowDBNull && !Web.IsValueType(column) ? "!" : "" %>,
+<% } else if (!Web.Optional(column)) { %>
             <%= property %> = <%= Web.Given(column, property, api) %>,
 <% } else if (Names.Required(column) != "" && Web.IsArray(column)) { %>
-            <%= property %> = <%= property %> ?? <%= Web.ArrayDefault(column) %>, // the database's default: EF Core never leaves a required list to it
+            <%= property %> = <%= property %> ?? <%= Names.ArrayDefault(column) %>, // the database's default: EF Core never leaves a required list to it
 <% } else if (Names.Required(column) != "") { %>
             <%= property %> = <%= Web.EntityValue(column, property, api) %>!, // null: the database's default
 <% } %>
 <% } %>
         };
-<% foreach (ColumnSchema column in Web.Creates(Table).Where(c => Web.Optional(c) && Names.Required(c) == "")) { string property = Names.Property(column); string sentinel = Web.Sentinel(column); %>
-<% if (sentinel != null) { // where it's left out, its default: EF Core then leaves it out of the insert, and the database writes it %>
-        entity.<%= property %> = <%= Web.BitString(column) == "ulong" ? api + ".BitNumber(" + property + ")" : property %> ?? <%= sentinel %>;
-<% } else { %>
+<% foreach (ColumnSchema column in Web.Creates(Table).Where(c => Web.Optional(c) && Names.Required(c) == "" && Web.CreateDefault(c) == null)) { string property = Names.Property(column); %>
         if (<%= property %> != null)
             entity.<%= property %> = <%= Web.EntityValue(column, property + (Web.BitString(column) == null && Web.IsValueType(column) ? ".Value" : ""), api) %>;
-<% } %>
 <% } %>
         return entity;
     }
@@ -142,14 +148,18 @@ public sealed record <%= update %>
 <% foreach (ColumnSchema column in Web.Updates(Table)) { foreach (string check in Web.Checks(column, Ui.Label(column), false, Exclude)) { %>
     <%= check %>
 <% } %>
-<% if (nullable.Contains(column)) { %>
+<% if (fixedColumns.Contains(column)) { %>
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    public <%= Web.RequestType(column) %> <%= Names.Property(column) %> { get; init => field = value ?? throw new System.Text.Json.JsonException(); }
+<% } else if (nullable.Contains(column)) { %>
     public <%= Web.RequestType(column) %> <%= Names.Property(column) %> { get; init { field = value; sent.Add(nameof(<%= Names.Property(column) %>)); } }
 <% } else { %>
     public <%= Web.RequestType(column) %> <%= Names.Property(column) %> { get; init; }
 <% } %>
 <% } %>
 <% if (version != null) { %>
-    public byte[]? <%= Names.Property(version) %> { get; init; }
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    public byte[]? <%= Names.Property(version) %> { get; init => field = value ?? throw new System.Text.Json.JsonException(); }
 <% } %>
 <% if (nullable.Count > 0) { %>
 

@@ -229,7 +229,7 @@ public static class Web
     /// <summary>A column the database fills in itself (an identity, SQLite's INTEGER PRIMARY KEY, a rowversion, a computed
     /// column).</summary>
     public static bool Generated(ColumnSchema column) =>
-        Names.IsRowVersion(column) || Names.IsComputed(column) ||
+        Names.IsRowVersion(column) || Names.IsComputed(column) || column.IsPrimaryKeyMember && Names.HasDefault(column) ||
         bool.TryParse(Convert.ToString(column.ExtendedProperties["CS_IsIdentity"]?.Value), out bool identity) && identity;
 
     /// <summary>What a new row is given: every column the database doesn't fill in.</summary>
@@ -424,8 +424,12 @@ public static class Web
     /// ((0)), CURRENT_TIMESTAMP); null for none.</summary>
     public static string Default(ColumnSchema column)
     {
-        string text = Convert.ToString(column.ExtendedProperties["CS_Default"]?.Value, System.Globalization.CultureInfo.InvariantCulture)?.Trim();
-        return string.IsNullOrEmpty(text) || text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : text;
+        if (!Names.HasDefault(column))
+            return null;
+        string text = Convert.ToString(column.ExtendedProperties["CS_Default"]?.Value, Invariant) ?? "";
+        if (Names.Dialect(column.Table.Database) == "MySQL")
+            return text;
+        return text.Trim().Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : text.Trim();
     }
 
     /// <summary>Whether a new row may leave a column out: it has a default (CreatedAt DEFAULT now(), Severity DEFAULT
@@ -433,65 +437,7 @@ public static class Web
     /// A list that can't be null (text[] NOT NULL DEFAULT '{}') is optional only where its default is a list of values: EF
     /// Core never leaves a required list to the database, so a new row is given that list.
     public static bool Optional(ColumnSchema column) =>
-        Default(column) != null && !Generated(column) && !(IsArray(column) && !column.AllowDBNull && ArrayDefault(column) == null);
-
-    /// <summary>An array's default as a list in C# and TypeScript: '{}'::text[] is [], '{a,"b c"}' ["a", "b c"], '{1,2}'
-    /// [1, 2]; null for one that isn't such a list (an expression, a null item, an array of arrays, of another type).</summary>
-    public static string ArrayDefault(ColumnSchema column)
-    {
-        string text = Default(column);
-        if (text == null || !IsArray(column))
-            return null;
-        while (text.Length > 1 && text[0] == '(' && text[text.Length - 1] == ')')
-            text = text.Substring(1, text.Length - 2).Trim();
-        text = Regex.Replace(text, @"::[\w\s""-]+(\[\])?$", "").Trim();
-        if (text.StartsWith("E'"))
-            text = text.Substring(1);
-        if (text.Length < 4 || text[0] != '\'' || text[text.Length - 1] != '\'')
-            return null;
-        string literal = text.Substring(1, text.Length - 2).Replace("''", "'");
-        string element = Element(column);
-        bool number = element is "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" or "float" or "double" or "decimal";
-        if (literal.Length < 2 || literal[0] != '{' || literal[literal.Length - 1] != '}' || !number && element != "string")
-            return null;
-        var items = new List<string>();
-        var item = new System.Text.StringBuilder();
-        bool quoted = false, wasQuoted = false;
-        string Item()
-        {
-            string value = wasQuoted ? item.ToString() : item.ToString().Trim();
-            if (!wasQuoted && value.Equals("NULL", StringComparison.OrdinalIgnoreCase))
-                return null;
-            if (!number)
-                return Ts(value);
-            return decimal.TryParse(value, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal parsed)
-                ? parsed.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
-        }
-        for (int i = 1; i < literal.Length - 1; i++)
-        {
-            char c = literal[i];
-            if (quoted && c == '\\' && i + 1 < literal.Length - 1)
-                item.Append(literal[++i]);
-            else if (c == '"')
-            {
-                quoted = !quoted;
-                wasQuoted = true;
-            }
-            else if (c == '{' && !quoted)
-                return null;
-            else if (c == ',' && !quoted)
-            {
-                items.Add(Item());
-                item.Clear();
-                wasQuoted = false;
-            }
-            else
-                item.Append(c);
-        }
-        if (item.Length > 0 || wasQuoted || items.Count > 0)
-            items.Add(Item());
-        return items.Contains(null) ? null : "[" + string.Join(", ", items) + "]";
-    }
+        Default(column) != null && !Generated(column) && !(IsArray(column) && !column.AllowDBNull && Names.ArrayDefault(column) == null);
 
     /// <summary>A request property's type: nullable, so that one that isn't sent is known from one that's 0 or false (its
     /// [Required] says it has to be).</summary>
@@ -502,14 +448,13 @@ public static class Web
     public static string Given(ColumnSchema column, string property, string api) =>
         EntityValue(column, property + (column.AllowDBNull || BitString(column) != null ? "" : IsValueType(column) ? "!.Value" : "!"), api);
 
-    /// <summary>The value EF Core leaves a column out of an insert at, where it isn't .NET's default: a value type's
-    /// literal default (HasSentinel(true) for DEFAULT true; Names.Default). A new row that leaves the column out is given
-    /// it, and the database writes its default.</summary>
-    public static string Sentinel(ColumnSchema column)
-    {
-        string sentinel = Names.Default(column).FirstOrDefault(s => s.StartsWith("HasSentinel(", StringComparison.Ordinal));
-        return sentinel?.Substring("HasSentinel(".Length, sentinel.Length - "HasSentinel(".Length - 1);
-    }
+    // Leave expressions to the database. EF cannot distinguish an explicit null from an omitted expression
+    // on insert, so reject that request instead of silently storing a different value.
+    public static bool AcceptsNullOnCreate(ColumnSchema column) =>
+        column.AllowDBNull && (!Optional(column) || Names.DefaultValue(column) != null && BitString(column) == null);
+
+    public static string CreateDefault(ColumnSchema column) =>
+        Optional(column) && BitString(column) == null ? Names.DefaultValue(column) : null;
 
     // ---- lists: their order, search and filters ----
 
@@ -638,13 +583,13 @@ public static class Web
         if (request && Limited(column))
             schema += ".max(" + column.Size + ")";
         if (request && Names.IsRowVersion(column))
-            return schema + ".nullish()";
+            return schema + ".optional()";
         // a request can leave out what may be null (null on the C# side), and a new row what has a default; a response
         // always has it
         if (request && create && Optional(column))
-            return schema + ".nullish()";
+            return schema + (AcceptsNullOnCreate(column) ? ".nullish()" : ".optional()");
         if (request && !create && Fixed(column, exclude))
-            return schema + ".nullish()"; // it can only be what it was
+            return schema + ".optional()"; // it can only be what it was
         return !column.AllowDBNull ? schema : request ? schema + ".nullish()" : schema + ".nullable()";
     }
 

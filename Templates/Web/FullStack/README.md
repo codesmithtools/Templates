@@ -102,9 +102,9 @@ at. It's split at the words the schema knows (its tables' names, its other names
   filters by a key's columns (`/api/items?productId=FI-01`), and it answers with the page's rows and how many there
   are in all. A row is read, updated or deleted by its key (`/api/line-items/{orderId}/{lineNum}`); a key's last
   column of text takes the rest of the path, so a key with a `/` works (`/api/settings/a%20b/c`). A new row may leave
-  out a column the database has a default for (`CreatedAt DEFAULT now()`): the database gives it. It gives it too to a
-  new row that sends `null` for a nullable one (EF Core can't tell `null` from left out): an update sets it to `null`
-  after.
+  out a column that has a default. For a nullable column with a literal default, sending `null` stores null.
+  For a database expression such as `now()`, leave the field out to get the default. An explicit `null` on create
+  returns 400 because EF Core would replace it with the expression. An update can clear the field.
   - A request has to have what can't be made up. A new row needs every column that can't be null and has no default; an
     update needs every one that can't be null. One that's left out is a 400 ("Quantity is required. Send 0 to set it to
     zero."), never a 0 or an empty date, and one that may be null stays as it is (`null` clears it).
@@ -206,7 +206,7 @@ What the app does with what a schema has. `cs generate` warns of each of these i
 | A SQL Server temporal table | Works: its period's columns are the database's, and its history table is left out. |
 | A SQL Server table with a trigger | Works (`HasTrigger`). |
 | A unique key another table's foreign key refers to | Given when the row is made, then read-only. |
-| A column with a default (`DEFAULT now()`, `DEFAULT 'low'`) | A new row may leave it out, and the database gives it; the form starts with it where it's a value. A nullable one gets it even when a new row sends `null` (EF Core can't tell the two apart): an update sets it to `null` after. |
+| A column with a default (`DEFAULT now()`, `DEFAULT 'low'`) | A new row may leave it out, and the database gives it; the form starts with it where it's a value. For nullable fields, explicit `null` overrides a literal default. With an expression, clear the field after creation. |
 | A `timestamptz` (MySQL's `TIMESTAMP`, SQL Server's `datetimeoffset`) | Sent in UTC (or with its offset); the form shows and sends it in the browser's time. |
 | A column without a .NET type (PostgreSQL's `point`, SQL Server's `geography`) | Leaves it out of the entity, the API and the UI. |
 | A column of a type the API and the UI don't know (PostgreSQL's `inet`, a range) | Takes it as text: check it reads and saves. |

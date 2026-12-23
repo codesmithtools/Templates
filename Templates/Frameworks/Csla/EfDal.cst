@@ -85,7 +85,8 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
         var entity = new <%= entity %>
         {
 <% foreach (ColumnSchema column in Names.Columns(Table)) { %>
-<% if (included.Contains(column) && (model.Settable(column) || model.FromParent(column)) && Names.Required(column) != "" && Model.DatabaseDefault(column) && Names.Type(column) == "string") { %>
+<% if (Names.NeedsBackingField(column)) continue;
+   if (included.Contains(column) && (model.Settable(column) || model.FromParent(column)) && Names.Required(column) != "" && Model.DatabaseDefault(column) && Names.Type(column) == "string") { %>
             <%= Names.Property(column) %> = data.<%= Model.Property(column) %> is "" ? null! : data.<%= Model.Property(column) %>, // empty: the database's default
 <% } else if (included.Contains(column) && (model.Settable(column) || model.FromParent(column))) { %>
             <%= Names.Property(column) %> = data.<%= Model.Property(column) %>,
@@ -94,6 +95,10 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
 <% } %>
 <% } %>
         };
+<% foreach (ColumnSchema column in included.Where(c => Names.NeedsBackingField(c) && (model.Settable(c) || model.FromParent(c)))) { %>
+        if (data.<%= Model.Property(column) %>.HasValue)
+            entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %>.Value;
+<% } %>
         OnInserting(data, entity);
         db.<%= set %>.Add(entity);
         await db.SaveAsync();
@@ -110,7 +115,9 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
             throw new ConcurrencyException("The row changed since it was read.");
 <% } %>
 <% foreach (ColumnSchema column in included.Where(c => !c.IsPrimaryKeyMember && !Model.Generated(c) && !model.AlternateKey(c))) { %>
-<% if (column.AllowDBNull && (Model.Type(column) == "string" || Model.IsList(column))) { %>
+<% if (Names.NeedsBackingField(column)) { %>
+        entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %> ?? throw new ArgumentException("<%= Model.Friendly(column) %> is required when updating a row.");
+<% } else if (column.AllowDBNull && (Model.Type(column) == "string" || Model.IsList(column))) { %>
         // The editor displays both null and empty as blank. Preserve an existing empty value.
         if (data.<%= Model.Property(column) %> != null || entity.<%= Names.Property(column) %> is not { Length: 0 })
             entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %>;

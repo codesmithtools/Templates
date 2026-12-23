@@ -249,7 +249,7 @@ public static class Names
     /// <summary>"required " for a column a new row must set: one that can't be null and has no default of .NET's
     /// (a string; a number is 0 until set).</summary>
     public static string Required(ColumnSchema column) =>
-        !column.AllowDBNull && !Type(column).EndsWith("?") && !ClrType(column).IsValueType ? "required " : "";
+        !column.AllowDBNull && !Type(column).EndsWith("?") && !ClrType(column).IsValueType && DefaultValue(column) == null ? "required " : "";
 
     /// <summary>A table's primary key columns, in the table's column order: a provider may give them in another (the
     /// PostgreSQL providers give them by name), and a composite foreign key's columns have to match the key's order.</summary>
@@ -628,64 +628,77 @@ public static class Names
         return fields;
     }
 
-    /// <summary>
-    /// A column's default, as EF Core's scaffolding writes it: HasDefaultValue(5) for a literal of the property's type
-    /// (not .NET's own default: 0, false), HasDefaultValueSql("now()") for anything else, and nothing for an identity, a
-    /// computed column or a rowversion. EF Core then leaves a property at its sentinel (.NET's default) out of an insert,
-    /// and the database's default is written. A value type's literal default is its sentinel too (HasSentinel), so that
-    /// .NET's default can still be written (false, where the default is true).
-    /// </summary>
+    /// <summary>Map a literal and its sentinel together. A nullable property's sentinel is the literal too, so
+    /// an explicit null is written. Expressions and generated keys stay with the database.</summary>
     public static List<string> Default(ColumnSchema column)
     {
         var settings = new List<string>();
-        string text = Text(column, "CS_Default").Trim();
-        string dialect = Dialect(column.Table.Database);
-        // MySQL's default is its value, unquoted ('' too: CS_ColumnDefaultIsNull tells it from none), unless
-        // DEFAULT_GENERATED says it's an expression (CURRENT_TIMESTAMP, (curdate()))
-        bool value = dialect == "MySQL" && !IsExpression(column, text);
-        bool none = text.Length == 0 && !(value && Flag(column, "CS_ColumnDefaultIsNull") == false);
-        if (none || IsRowVersion(column) || IsComputed(column) || Flag(column, "CS_IsIdentity") == true)
+        if (!HasColumnDefault(column))
             return settings;
-        var type = ClrType(column); // the property's: a foreign key's column has its key's
-        var (literal, clrDefault) = DefaultLiteral(value ? text : Unwrap(text), type, value);
+        var (literal, clrDefault) = Literal(column);
         if (literal == null)
-            settings.Add("HasDefaultValueSql(" + CSharpString(value ? "'" + text.Replace("'", "''") + "'" : text) + ")");
-        else if (!clrDefault) // .NET's default (0, false): the scaffolding writes none
+        {
+            string sql = Text(column, "CS_Default");
+            if (MySqlValue(column, sql))
+                sql = "'" + sql.Replace("'", "''") + "'";
+            settings.Add("HasDefaultValueSql(" + CSharpString(sql.Trim()) + ")");
+        }
+        else if (!clrDefault || column.AllowDBNull)
         {
             settings.Add("HasDefaultValue(" + literal + ")");
-            if (type.IsValueType && !Type(column).EndsWith("?"))
+            if (column.AllowDBNull || ClrType(column).IsValueType)
                 settings.Add("HasSentinel(" + literal + ")");
         }
         return settings;
     }
 
-    /// <summary>What a property starts as, where that isn't .NET's default: its column's default (" = true;"), the same as its
-    /// sentinel (HasSentinel). A new object that's saved without it set then has the database's default, not false or 0.</summary>
+    // A nullable backing field lets EF tell an unset value from an explicit zero when the default
+    // is an expression. Generated keys are always supplied by the database.
+    public static bool NeedsBackingField(ColumnSchema column) =>
+        !column.AllowDBNull && !column.IsPrimaryKeyMember && HasColumnDefault(column) && ClrType(column).IsValueType &&
+        !Type(column).EndsWith("?") && DefaultValue(column) == null;
+
+    /// <summary>A literal initializer for a new entity, including a nullable property's zero or false.</summary>
     public static string Initial(ColumnSchema column)
     {
-        string sentinel = Default(column).FirstOrDefault(s => s.StartsWith("HasSentinel(", StringComparison.Ordinal));
-        return sentinel == null ? "" : " = " + sentinel.Substring("HasSentinel(".Length).TrimEnd(')') + ";";
+        var (literal, clrDefault) = Literal(column);
+        return literal == null || clrDefault && !column.AllowDBNull ? "" : " = " + literal + ";";
     }
 
-    // MySQL: whether a default is an expression, not the value itself
-    private static bool IsExpression(ColumnSchema column, string text) =>
-        Text(column, "CS_ColumnExtra").ToUpperInvariant().Contains("DEFAULT_GENERATED") ||
-        Regex.IsMatch(text, @"^current_timestamp(\(\d*\))?$", RegexOptions.IgnoreCase);
+    private static bool HasColumnDefault(ColumnSchema column) =>
+        HasDefault(column) && !IsRowVersion(column) && !IsComputed(column) && Flag(column, "CS_IsIdentity") != true;
 
-    /// <summary>A column's default as a C# value of its property's type (5, true, "en-US"), for a form or an object that
-    /// starts with it; null where it's an expression (now()), which the database works out, or there's none.</summary>
-    public static string DefaultValue(ColumnSchema column)
+    // MySQL gives the actual value unquoted, including whitespace and the empty string.
+    private static bool MySqlValue(ColumnSchema column, string text) =>
+        Dialect(column.Table.Database) == "MySQL" &&
+        !Text(column, "CS_ColumnExtra").ToUpperInvariant().Contains("DEFAULT_GENERATED") &&
+        !(ClrType(column) == typeof(DateTime) && Regex.IsMatch(text, @"^current_timestamp(\(\d*\))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+
+    /// <summary>A C# value of the property's type, or null when only the database knows it.</summary>
+    public static string DefaultValue(ColumnSchema column) => Literal(column).Literal;
+
+    private static (string Literal, bool ClrDefault) Literal(ColumnSchema column)
     {
-        string text = Text(column, "CS_Default").Trim();
-        if (!HasDefault(column) || IsRowVersion(column) || IsComputed(column) || Flag(column, "CS_IsIdentity") == true)
-            return null;
-        bool value = Dialect(column.Table.Database) == "MySQL" && !IsExpression(column, text);
-        if (!value) // PostgreSQL's 'en-US'::character varying, '5'::numeric
-            text = Regex.Replace(Unwrap(text), @"::[\w\s""\.]+(\([\d,\s]+\))?$", "");
+        if (!HasColumnDefault(column) || column.IsPrimaryKeyMember)
+            return (null, false);
+        string text = Text(column, "CS_Default");
         var type = ClrType(column);
-        if (!value && type != typeof(string) && Regex.Match(text, @"^'([^']*)'$") is { Success: true } quoted)
-            text = quoted.Groups[1].Value;
-        return DefaultLiteral(text, type, value).Literal;
+        bool value = MySqlValue(column, text);
+        if (!value)
+        {
+            text = Unwrap(text.Trim());
+            if (Dialect(column.Table.Database) == "PostgreSQL")
+            {
+                // Only strip a plain cast to the column type. A cast with a length or scale can change the value.
+                var cast = Regex.Match(text, @"::([\w."" ]+)$");
+                if (cast.Success && (cast.Groups[1].Value.Trim('"').Equals(column.NativeType, StringComparison.OrdinalIgnoreCase) ||
+                    type == typeof(string) && cast.Groups[1].Value is "character varying" or "text"))
+                    text = Unwrap(text.Substring(0, cast.Index).Trim());
+            }
+            if (type != typeof(string) && Regex.Match(text, @"^'([^']*)'$") is { Success: true } quoted)
+                text = quoted.Groups[1].Value;
+        }
+        return DefaultLiteral(text, type, value);
     }
 
     // An extended property that's true or false, or null where the provider gives none; and one that's text, or ""
@@ -706,16 +719,19 @@ public static class Names
     private static bool Balanced(string text)
     {
         int depth = 0;
+        bool quoted = false;
         foreach (char c in text)
-            if (c == '(')
+            if (c == '\'')
+                quoted = !quoted;
+            else if (!quoted && c == '(')
                 depth++;
-            else if (c == ')' && --depth < 0)
+            else if (!quoted && c == ')' && --depth < 0)
                 return false;
-        return depth == 0;
+        return !quoted && depth == 0;
     }
 
     // A default as a C# literal of the property's type, and whether it's .NET's default for it: a number, true or false,
-    // a string ('x', N'x'; MySQL's unquoted). Null for anything else: an expression, a cast ('x'::character varying), a date.
+    // a string ('x', N'x'; MySQL's unquoted). Null for anything else: an expression, a lossy conversion, a value outside the CLR range.
     private static (string Literal, bool ClrDefault) DefaultLiteral(string text, Type type, bool value)
     {
         var invariant = CultureInfo.InvariantCulture;
@@ -723,7 +739,7 @@ public static class Names
         {
             if (value)
                 return (CSharpString(text), false);
-            var quoted = Regex.Match(text, @"^N?'((?:[^']|'')*)'$");
+            var quoted = Regex.Match(text, @"^[Nn]?'((?:[^']|'')*)'$");
             return (quoted.Success ? CSharpString(quoted.Groups[1].Value.Replace("''", "'")) : null, false);
         }
         if (type == typeof(bool))
@@ -733,11 +749,34 @@ public static class Names
                 : text.Equals("true", StringComparison.OrdinalIgnoreCase) ? "true" : text.Equals("false", StringComparison.OrdinalIgnoreCase) ? "false" : null;
             return (truth, truth == "false");
         }
-        // MySQL's bit(n) as a number: b'101'
-        var bits = Regex.Match(text, @"^[Bb]'([01]+)'$");
+        if (type == typeof(Guid) && Guid.TryParseExact(text, "D", out var guid))
+            return ("new global::System.Guid(" + CSharpString(guid.ToString("D")) + ")", guid == Guid.Empty);
+        if (type == typeof(DateTimeOffset) && DateTimeOffset.TryParseExact(text,
+            new[] { "yyyy-MM-dd HH:mm:ss.FFFFFFF zzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz" }, invariant, DateTimeStyles.None, out var offset))
+            return (FormattableString.Invariant($"new global::System.DateTimeOffset({offset.Ticks}L, global::System.TimeSpan.FromMinutes({offset.Offset.TotalMinutes}))"), offset == default);
+        if (type == typeof(DateOnly) && DateOnly.TryParseExact(text, "yyyy-MM-dd", invariant, DateTimeStyles.None, out var date))
+            return (FormattableString.Invariant($"new global::System.DateOnly({date.Year}, {date.Month}, {date.Day})"), date == default);
+        if (type == typeof(DateTime) && DateTime.TryParseExact(text,
+            new[] { "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF" }, invariant, DateTimeStyles.None, out var stamp))
+            return ("new global::System.DateTime(" + stamp.Ticks.ToString(invariant) + "L)", stamp == default);
+        if ((type == typeof(TimeOnly) || type == typeof(TimeSpan)) && TimeOnly.TryParseExact(text,
+            new[] { "HH:mm", "HH:mm:ss.FFFFFFF" }, invariant, DateTimeStyles.None, out var time))
+            return ("new global::System." + type.Name + "(" + time.Ticks.ToString(invariant) + "L)", time == default);
+        var bits = Regex.Match(text, @"^[Bb]'([01]{1,64})'$");
         if (bits.Success)
             text = System.Convert.ToUInt64(bits.Groups[1].Value, 2).ToString(invariant);
-        if (!Regex.IsMatch(text, @"^-?\d+(\.\d+)?$") || !decimal.TryParse(text, NumberStyles.Number, invariant, out decimal number))
+        if (!Regex.IsMatch(text, @"^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$"))
+            return (null, false);
+        text = text.TrimStart('+');
+        if (type == typeof(double) && double.TryParse(text, NumberStyles.Float, invariant, out var d) && double.IsFinite(d))
+            return (d.ToString("R", invariant) + "d", d == 0);
+        if (type == typeof(float) && float.TryParse(text, NumberStyles.Float, invariant, out var f) && float.IsFinite(f))
+            return (f.ToString("R", invariant) + "f", f == 0);
+        // Decimal.TryParse rounds excess fractional digits. Don't emit a rounded literal.
+        if (!decimal.TryParse(text, NumberStyles.Number, invariant, out decimal number))
+            return (null, false);
+        string Digits(string s) => s.Replace(".", "").TrimStart('-', '0');
+        if (Digits(text) != Digits(number.ToString(invariant)))
             return (null, false);
         bool whole = number == decimal.Truncate(number) && !text.Contains(".");
         string literal =
@@ -749,15 +788,70 @@ public static class Names
             type == typeof(ushort) && whole && ushort.TryParse(text, NumberStyles.None, invariant, out _) ? "(ushort)" + text :
             type == typeof(uint) && whole && uint.TryParse(text, NumberStyles.None, invariant, out _) ? text + "u" :
             type == typeof(ulong) && whole && ulong.TryParse(text, NumberStyles.None, invariant, out _) ? text + "ul" :
-            type == typeof(decimal) ? text + "m" :
-            type == typeof(double) ? text + "d" :
-            type == typeof(float) ? text + "f" : null;
+            type == typeof(decimal) ? text + "m" : null;
         return (literal, literal != null && number == 0);
     }
 
+    /// <summary>An array's default as a list in C# and TypeScript: '{}'::text[] is [], '{a,"b c"}' ["a", "b c"], '{1,2}'
+    /// [1, 2]; null for one that isn't such a list (an expression, a null item, an array of arrays, of another type).</summary>
+    public static string ArrayDefault(ColumnSchema column, bool forClient = false)
+    {
+        var element = ClrType(column).GetElementType();
+        if (element == null || ClrType(column) == typeof(byte[]) || !HasColumnDefault(column))
+            return null;
+        string text = Unwrap(Text(column, "CS_Default").Trim());
+        text = Regex.Replace(text, @"::(?:[\w\s""-]+\[\]|ARRAY)$", "").Trim();
+        if (!Regex.IsMatch(text, @"^'\{(?:[^']|'')*\}'$"))
+            return null;
+        string literal = text.Substring(1, text.Length - 2).Replace("''", "'");
+        var items = new List<string>();
+        var item = new System.Text.StringBuilder();
+        bool quoted = false, wasQuoted = false;
+        string Item()
+        {
+            string value = wasQuoted ? item.ToString() : item.ToString().Trim();
+            if (!wasQuoted && value.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (element == typeof(string))
+                return CSharpString(value);
+            if (element == typeof(bool))
+                value = value == "t" ? "true" : value == "f" ? "false" : value;
+            var (code, _) = DefaultLiteral(value, element, false);
+            if (!forClient || code == null || element == typeof(bool))
+                return code;
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
+                Math.Abs(number) <= 9007199254740991 ? number.ToString("R", CultureInfo.InvariantCulture) : null;
+        }
+        for (int i = 1; i < literal.Length - 1; i++)
+        {
+            char c = literal[i];
+            if (c == '\\' && i + 1 < literal.Length - 1)
+                item.Append(literal[++i]);
+            else if (c == '"')
+            {
+                quoted = !quoted;
+                wasQuoted = true;
+            }
+            else if (c == '{' && !quoted)
+                return null;
+            else if (c == ',' && !quoted)
+            {
+                items.Add(Item());
+                item.Clear();
+                wasQuoted = false;
+            }
+            else
+                item.Append(c);
+        }
+        if (item.Length > 0 || wasQuoted || items.Count > 0)
+            items.Add(Item());
+        return quoted || items.Contains(null) ? null : "[" + string.Join(", ", items) + "]";
+    }
+
     // A C# string literal (a database's names and defaults can have quotes, backslashes and line breaks)
-    private static string CSharpString(string text) =>
-        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") + "\"";
+    public static string CSharpString(string text) =>
+        "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t")
+            .Replace("\u0085", "\\u0085").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029") + "\"";
 
     // A C# identifier: a name that starts with a digit gets an underscore; other characters go.
     private static string Identifier(string name)

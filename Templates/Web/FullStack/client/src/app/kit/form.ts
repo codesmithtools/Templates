@@ -61,7 +61,8 @@ export function toFormValue(field: Field, value: unknown): FormValue {
 
 /** A new row's value of a field: its default (now, for "now"), or nothing. */
 export function defaultFormValue(field: Field): FormValue {
-  if (field.default === "now") return now(field.kind);
+  if (field.kind === "boolean" && field.defaulted && field.default === undefined) return null;
+  if (field.default === "now" && ["date", "datetime", "time"].includes(field.kind)) return now(field.kind);
   if (field.default !== undefined) return toFormValue(field, field.default);
   return toFormValue(field, null);
 }
@@ -123,7 +124,7 @@ function checkItem(field: Field, item: string): string | undefined {
 /** What's wrong with a field's value (undefined: nothing). A new row may leave out what the database has a default
  * for. */
 export function checkField(field: Field, value: FormValue, creating = false): string | undefined {
-  if (field.kind === "boolean") return !field.nullable && value === null ? "Choose yes or no." : undefined;
+  if (field.kind === "boolean") return !field.nullable && !(creating && field.defaulted) && value === null ? "Choose yes or no." : undefined;
   if (field.kind === "list") {
     const items = Array.isArray(value) ? value : [];
     const wrong = items.findIndex((item) => checkItem(field, item) !== undefined);
@@ -200,19 +201,20 @@ export function formFields(table: Table, editing: boolean): Field[] {
 /** The form's request, and what's wrong with it: each field's check, then the request's schema. A row's changes start
  * from the row and the values it gave the form: a field that hasn't changed is sent as the row has it (the form's time
  * has no seconds), with the row's version. */
-export function buildRequest(table: Table, values: Record<string, FormValue>, from?: { row: Row; values: Record<string, FormValue> }): { request?: Row; errors: Record<string, string> } {
+export function buildRequest(table: Table, values: Record<string, FormValue>, from?: { row: Row; values: Record<string, FormValue> }, initial?: Record<string, FormValue>): { request?: Row; errors: Record<string, string> } {
   const editing = from !== undefined;
   const errors: Record<string, string> = {};
   const request: Row = {};
   if (from && table.version) request[table.version] = from.row[table.version];
   for (const field of formFields(table, editing)) {
+    if (!editing && field.defaulted && initial && sameValue(values[field.name], initial[field.name])) continue;
     if (from && sameValue(values[field.name], from.values[field.name])) {
-      request[field.name] = from.row[field.name];
+      if (!field.nullable) request[field.name] = from.row[field.name];
       continue;
     }
     const problem = checkField(field, values[field.name] ?? null, !editing);
     if (problem) errors[field.name] = problem;
-    const value = fromFormValue(field, values[field.name] ?? null, !editing);
+    const value = fromFormValue(field, values[field.name] ?? null, !editing && !field.nullable);
     if (value !== undefined) request[field.name] = value;
   }
   const schema: z.ZodType | undefined = editing ? table.update : table.create;

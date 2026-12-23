@@ -186,31 +186,20 @@ public static class Ui
         if (kind is "date" or "datetime" or "time" &&
             Regex.IsMatch(lower, @"^(getdate|getutcdate|sysdatetime|sysutcdatetime|sysdatetimeoffset|now|current_timestamp|current_date|current_time|localtimestamp|localtime|datetime\('now'(,\s*'localtime')?\)|date\('now'(,\s*'localtime')?\))(\(\d*\))?$"))
             return !Zoned(column) && (lower.Contains("utc") || Web.Provider(column.Table.Database) == "SQLiteSchemaProvider" && !lower.Contains("localtime")) ? null : "\"now\"";
-        // MySQL's literal default is as it is (free, 1, 0.00); an expression is DEFAULT_GENERATED (uuid())
-        if (Web.Provider(column.Table.Database) == "MySQLSchemaProvider" && !text.StartsWith("'") &&
-            (Convert.ToString(column.ExtendedProperties["CS_ColumnExtra"]?.Value) ?? "").IndexOf("DEFAULT_GENERATED", StringComparison.OrdinalIgnoreCase) < 0)
-            text = "'" + text.Replace("'", "''") + "'";
-        if (text.StartsWith("N'") || text.StartsWith("E'"))
-            text = text.Substring(1); // SQL Server's N'text', PostgreSQL's E'text'
-        if (text.Length >= 2 && text[0] == '\'' && text[text.Length - 1] == '\'')
+        if (kind == "list")
+            return Names.ArrayDefault(column, forClient: true);
+        string literal = Names.DefaultValue(column);
+        if (literal == null)
+            return null;
+        if (kind == "boolean" || literal.StartsWith("\""))
+            return literal;
+        if (kind is "integer" or "decimal" or "money")
         {
-            string value = text.Substring(1, text.Length - 2).Replace("''", "'");
-            switch (kind)
-            {
-                case "boolean": return value is "1" or "true" or "t" or "b'1'" ? "true" : value is "0" or "false" or "f" or "b'0'" ? "false" : null;
-                case "integer": case "decimal": case "money":
-                    return decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal quoted) ? quoted.ToString(CultureInfo.InvariantCulture) : null;
-                case "text": case "multiline": case "email": case "phone": case "url": case "bits": return Ts(value);
-                case "enum": return Web.EnumValues(column).Contains(value) ? Ts(value) : null;
-                case "set": return value.Split(',').All(Web.EnumValues(column).Contains) || value == "" ? Ts(value) : null;
-                case "list": return Web.ArrayDefault(column);
-                default: return null;
-            }
+            string number = Regex.Replace(literal, @"^\(\w+\)|[dfulmL]+$", "");
+            if (decimal.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal parsed) &&
+                parsed >= -9007199254740991m && parsed <= 9007199254740991m)
+                return parsed.ToString(CultureInfo.InvariantCulture);
         }
-        if (kind == "boolean")
-            return lower is "1" or "true" or "b'1'" ? "true" : lower is "0" or "false" or "b'0'" ? "false" : null;
-        if (kind is "integer" or "decimal" or "money" && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number))
-            return number.ToString(CultureInfo.InvariantCulture);
         return null;
     }
 

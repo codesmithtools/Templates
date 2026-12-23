@@ -34,10 +34,11 @@ function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReloa
   const keys = editing ? table.fields.filter((field) => field.key || (field.fixed && !field.generated)) : [];
 
   // the values to start from: the row's, or a new row's defaults and what the address fills in (?productId=BD-01)
+  const [defaults] = useState(() => Object.fromEntries(fields.map((field) => [field.name, defaultFormValue(field)])));
   const [initial] = useState<Record<string, FormValue>>(() => Object.fromEntries(fields.map((field) => {
     if (row) return [field.name, toFormValue(field, row[field.name])];
     const given = location.search.get(field.name);
-    return [field.name, given !== null ? toFormValue(field, field.kind === "boolean" ? given === "true" : given) : defaultFormValue(field)];
+    return [field.name, given !== null ? toFormValue(field, field.kind === "boolean" ? given === "true" : given) : defaults[field.name]];
   })));
   const [values, setValues] = useState(initial);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -77,7 +78,7 @@ function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReloa
     if (saving) return;
     setTried(true);
     setProblem(undefined);
-    const built = buildRequest(table, values, row && { row, values: initial });
+    const built = buildRequest(table, values, row && { row, values: initial }, defaults);
     if (!built.request) {
       const first = fields.find((field) => fieldEntry(built.errors, field.name));
       if (first) document.getElementById(`field-${table.name}-${first.name}`)?.focus();

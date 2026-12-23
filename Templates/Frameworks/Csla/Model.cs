@@ -387,7 +387,7 @@ public sealed class Model
             return "IReadOnlyList<" + ElementType(column) + ">";
         if (IsBits(column))
             return "string";
-        string type = Names.Type(column);
+        string type = DtoType(column);
         return type == "string?" ? "string" : type == "byte[]" ? "byte[]?" : type;
     }
 
@@ -418,8 +418,8 @@ public sealed class Model
     /// <summary>ReadProperty(OrderIdProperty), for the data portal's operations (no authorization rule hides it).</summary>
     public static string Read(ColumnSchema column) => "ReadProperty(" + Info(column) + ")" + NotNull(column);
 
-    /// <summary>A DTO property's type: the column's, nullable where it is.</summary>
-    public static string DtoType(ColumnSchema column) => Names.Type(column);
+    /// <summary>A DTO can leave an expression to the database on insert, even when the column isn't nullable.</summary>
+    public static string DtoType(ColumnSchema column) => Names.Type(column) + (Names.NeedsBackingField(column) ? "?" : "");
 
     /// <summary>A criteria parameter's type: the column's, never null.</summary>
     public static string ParameterType(ColumnSchema column) => Names.Type(column).TrimEnd('?');
