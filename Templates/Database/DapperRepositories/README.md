@@ -15,15 +15,20 @@ dotnet run --project App
 
 - A record has an `init` property for each column, with its C# type (`column.GetCSharpTypeName()`), nullable where the
   column is and `required` where a new row must set it. Names are .NET's: `Orders` is `Order`, `order_id` is `OrderId`;
+  two tables with one name that way (`FooBar` and `Foo_Bar`) are `FooBar` and `FooBar2`, and
   a table named like a type the generated code uses (`Task`, `Guid`, `File`, `Person`) is `TaskEntity`, with a
   `TaskRepository`.
 - A repository takes a `DbConnection`, and has `GetAllAsync`, `GetAsync` by primary key (composite keys too),
   `InsertAsync`, `UpdateAsync` and `DeleteAsync`. A table without a primary key gets only `GetAllAsync`.
 - The SQL is the database's: parameterized, every identifier quoted (`[x]` for SQL Server, `"x"` for PostgreSQL and
   SQLite, `` `x` `` for MySQL), and a column aliased to its property where the names differ (`"order_id" AS "OrderId"`).
+- PostgreSQL's `jsonb`, `xml` and enum columns are strings, written with a cast (`@Attributes::jsonb`).
+- What the database writes isn't written, nor `required`: a computed column, a `rowversion`, a temporal table's period.
+  A temporal table's history table has no record.
 - An insert leaves out a key the database numbers (an identity, `serial`, `auto_increment` or SQLite's `AUTOINCREMENT`)
   and returns it: `RETURNING` (PostgreSQL, SQLite), `SCOPE_IDENTITY()` (SQL Server) or `LAST_INSERT_ID()` (MySQL).
 - The repositories are `partial` classes: add your own queries in a file of your own.
+- A table that's gone takes its files with it: `Files.txt` lists what the last run wrote.
 
 | File | What it is |
 | --- | --- |

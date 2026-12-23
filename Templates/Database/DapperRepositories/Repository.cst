@@ -64,7 +64,7 @@ public sealed partial class <%= Names.Repository(Table) %>(DbConnection connecti
     {
         const string sql = <%= quotes %>
             <%= Names.Clause("INSERT INTO " + table + " (", inserted.Select(Names.Column), ")") %>
-            <%= Names.Clause("VALUES (", inserted.Select(c => "@" + Names.Property(c)), ")") %><%= Names.NewKey(newKey) %>
+            <%= Names.Clause("VALUES (", inserted.Select(Names.Value), ")") %><%= Names.NewKey(newKey) %>
             <%= quotes %>;
         return connection.ExecuteScalarAsync<<%= newKey.GetCSharpTypeName() %>>(new CommandDefinition(sql, <%= record %>, cancellationToken: cancellationToken));
     }
@@ -75,7 +75,7 @@ public sealed partial class <%= Names.Repository(Table) %>(DbConnection connecti
     {
         const string sql = <%= quotes %>
             <%= Names.Clause("INSERT INTO " + table + " (", inserted.Select(Names.Column), ")") %>
-            <%= Names.Clause("VALUES (", inserted.Select(c => "@" + Names.Property(c)), ")") %>
+            <%= Names.Clause("VALUES (", inserted.Select(Names.Value), ")") %>
             <%= quotes %>;
         return connection.ExecuteAsync(new CommandDefinition(sql, <%= record %>, cancellationToken: cancellationToken));
     }

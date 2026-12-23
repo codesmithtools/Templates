@@ -38,7 +38,7 @@ public sealed partial class TestData
     {
         Connection = connection;
         Seed = seed;
-<% foreach (TableSchema table in SourceDatabase.Tables) { %>
+<% foreach (TableSchema table in Names.Tables(SourceDatabase)) { %>
         <%= Fakes.Builders(table) %> = new <%= Fakes.Builder(table) %>(this);
 <% } %>
     }
@@ -54,7 +54,7 @@ public sealed partial class TestData
 
     /// <summary>true: a foreign key refers to one of the rows its table has, where it has any, instead of a new one.</summary>
     public bool ReuseParents { get; set; }
-<% foreach (TableSchema table in SourceDatabase.Tables) { %>
+<% foreach (TableSchema table in Names.Tables(SourceDatabase)) { %>
 
     /// <summary><%= table.Name %> rows.</summary>
     public <%= Fakes.Builder(table) %> <%= Fakes.Builders(table) %> { get; }
@@ -95,7 +95,7 @@ private void Generate()
     Directory.CreateDirectory(builders);
     Directory.CreateDirectory(tests);
     var written = new HashSet<string>(StringComparer.Ordinal);
-    foreach (TableSchema table in SourceDatabase.Tables)
+    foreach (TableSchema table in Names.Tables(SourceDatabase))
     {
         var builder = Create<BuilderTemplate>();
         builder.Table = table;
@@ -114,23 +114,19 @@ private void Generate()
         test.RenderToFile(file, true);
         written.Add(Path.GetFullPath(file));
     }
+    foreach (TableSchema table in Names.Tables(SourceDatabase))
+        foreach (ColumnSchema column in Fakes.Missing(table))
+            Warning($"{table.Name}.{column.Name} needs a value, and there's no rule for {column.NativeType}: its rows aren't saved, and its tests fail, until you give one in a file of your own (partial class {Fakes.Builder(table)}, Configure).");
     RemoveStale(builders, written);
     RemoveStale(tests, written);
 }
 
-// A generated file this run didn't write: its table is gone. Raised as an output without content first: cs check counts
-// it as a change (and cancels), cs generate removes it.
+// A generated file this run didn't write: its table is gone. RemoveOutput: cs generate removes it, and cs check says it's
+// out of date.
 private void RemoveStale(string directory, HashSet<string> written)
 {
     foreach (string file in Directory.GetFiles(directory, "*.cs"))
-    {
-        string path = Path.GetFullPath(file);
-        if (written.Contains(path))
-            continue;
-        var output = new OutputCancelEventArgs(new OutputFile(path));
-        OnPreOutputWritten(output);
-        if (!output.Cancel)
-            File.Delete(path);
-    }
+        if (!written.Contains(Path.GetFullPath(file)))
+            RemoveOutput(file);
 }
 </script>

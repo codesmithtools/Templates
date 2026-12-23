@@ -15,7 +15,7 @@ namespace <%= Namespace %>;
 public sealed record <%= Names.Entity(Table) %>
 {
 <% foreach (ColumnSchema column in Table.Columns) { %>
-    public <%= Names.Required(column) %><%= column.GetCSharpTypeName() %> <%= Names.Property(column) %> { get; init; }
+    public <%= Names.Required(column) %><%= column.GetCSharpTypeName() %> <%= Names.Property(column) %> { get; init; }<%= Names.Initial(column) %>
 <% } %>
 }
 <script runat="template">

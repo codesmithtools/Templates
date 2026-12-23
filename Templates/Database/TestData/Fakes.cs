@@ -147,15 +147,40 @@ public static class Fakes
 
     // ---------------------------------------------------------------- rules
 
-    // A PostgreSQL enum (CREATE TYPE ... AS ENUM): a string to .NET, of a user-defined type. A MySQL enum or set: its
-    // values are in CS_ColumnType, but in capitals, and the column reads back the value as it declares it.
-    private static bool IsEnum(ColumnSchema column) =>
-        column.GetClrType(TypeMapping.Modern) == typeof(string) && Names.ProviderName(column.Table.Database) switch
-        {
-            "PostgreSQLSchemaProvider" => System.Convert.ToString(column.ExtendedProperties["CS_SystemType"]?.Value) == "USER-DEFINED",
-            "MySQLSchemaProvider" => new[] { "enum", "set" }.Contains((column.NativeType ?? "").ToLowerInvariant()),
-            _ => false,
-        };
+    // An enum's values (PostgreSQL's CREATE TYPE ... AS ENUM, MySQL's ENUM and SET), as the provider gives them
+    // (CS_EnumValues: 'home','work'); null for another column.
+    private static List<string> EnumValues(ColumnSchema column)
+    {
+        string values = Convert.ToString(column.ExtendedProperties["CS_EnumValues"]?.Value);
+        return string.IsNullOrEmpty(values) ? null :
+            System.Text.RegularExpressions.Regex.Matches(values, "'((?:[^']|'')*)'").Select(m => m.Groups[1].Value.Replace("''", "'")).ToList();
+    }
+
+    // A string whose values only the database knows: a PostgreSQL type of its own (an enum, tsquery), or a MySQL enum or
+    // set, without its values
+    private static bool IsOwnType(ColumnSchema column) => Names.ProviderName(column.Table.Database) switch
+    {
+        "PostgreSQLSchemaProvider" => Convert.ToString(column.ExtendedProperties["CS_SystemType"]?.Value) == "USER-DEFINED",
+        "MySQLSchemaProvider" => new[] { "enum", "set" }.Contains((column.NativeType ?? "").ToLowerInvariant()),
+        _ => false,
+    };
+
+    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    // A text column's default, where it's a value ('home'): one the column takes, whatever a CHECK says of it.
+    private static string DefaultText(ColumnSchema column)
+    {
+        string text = (Convert.ToString(column.ExtendedProperties["CS_Default"]?.Value, CultureInfo.InvariantCulture) ?? "").Trim();
+        while (text.StartsWith("(") && text.EndsWith(")"))
+            text = text.Substring(1, text.Length - 2).Trim();
+        var quoted = System.Text.RegularExpressions.Regex.Match(text, @"^N?'((?:[^']|'')+)'(::[\w\s""]+)?$");
+        if (quoted.Success)
+            return Literal(quoted.Groups[1].Value.Replace("''", "'"));
+        // MySQL's is the value, unless it's an expression
+        bool value = Names.ProviderName(column.Table.Database) == "MySQLSchemaProvider" && System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\w\- ]+$") &&
+            !(Convert.ToString(column.ExtendedProperties["CS_ColumnExtra"]?.Value) ?? "").ToUpperInvariant().Contains("DEFAULT_GENERATED");
+        return value ? Literal(text) : null;
+    }
 
     // JSON (MySQL's json, PostgreSQL's json and jsonb): a document, which other text isn't
     private static bool IsJson(ColumnSchema column) => new[] { "json", "jsonb" }.Contains((column.NativeType ?? "").ToLowerInvariant());
@@ -169,13 +194,17 @@ public static class Fakes
     /// The Bogus rule for a column's value, as the C# after "f =>" (f is the Faker): a value that fits the column (its
     /// type, its length, its precision and scale), from its name where that says what it holds (Email, City, Phone),
     /// and one of its own where the column is in the primary key or a unique index. Null for a column the database
-    /// writes (an identity, a computed column, a rowversion), and for a type with no rule (Configure can give one): a
-    /// PostgreSQL or MySQL enum's too (and a MySQL set's), a string whose values only the database knows. A JSON
-    /// column's is a JSON string ("word"), which reads back as it was written.
+    /// writes (an identity, a computed column, a rowversion), and for a type with no rule (Configure can give one). An
+    /// enum's or a SET's is one of its values, and an array has two items. A JSON column's is a JSON string ("word"),
+    /// which reads back as it was written.
     /// </summary>
     public static string Rule(ColumnSchema column)
     {
-        if (!Names.Written(column) || IsEnum(column))
+        if (!Names.Written(column))
+            return null;
+        if (column.GetClrType(TypeMapping.Modern) == typeof(string) && EnumValues(column) is { Count: > 0 } values)
+            return "f.PickRandom(" + string.Join(", ", values.Select(Literal)) + ")";
+        if (column.GetClrType(TypeMapping.Modern) == typeof(string) && IsOwnType(column))
             return null;
         string name = Plain(column.Name);
         bool unique = IsUnique(column);
@@ -188,7 +217,7 @@ public static class Fakes
                     return "Fake.Code(f, " + column.Size + ")";
                 if (IsJson(column))
                     return "\"\\\"\" + f.Lorem.Word() + \"\\\"\"";
-                return Text(name, Plain(column.Table.Name), column.Size, unique);
+                return Text(name, Plain(column.Table.Name), column.Size, unique, DefaultText(column));
             case "char":
                 return "f.Random.Char('A', 'Z')";
             case "bool":
@@ -198,17 +227,20 @@ public static class Fakes
             case "sbyte":
                 return "f.Random.SByte(1, 100)";
             case "short":
-                return unique ? "f.Random.Short(1)" : "f.Random.Short(1, " + Small(name, 10_000) + ")";
+                return IsYear(column) ? "f.Random.Short(1970, 2100)" : unique ? "f.Random.Short(1)" : "f.Random.Short(1, " + Small(name, 10_000) + ")";
             case "ushort":
                 return "f.Random.UShort(1, " + Small(name, 10_000) + ")";
             case "int":
-                return unique ? "f.Random.Int(1)" : "f.Random.Int(1, " + Small(name, 10_000) + ")";
+                return IsYear(column) ? "f.Random.Int(1970, 2100)" : unique ? "f.Random.Int(1)" : "f.Random.Int(1, " + Small(name, 10_000) + ")";
             case "uint":
                 return "f.Random.UInt(1, " + Small(name, 10_000) + ")";
             case "long":
                 return unique ? "f.Random.Long(1)" : "f.Random.Long(1, " + Small(name, 1_000_000) + ")";
             case "ulong":
-                return "f.Random.ULong(1, " + Small(name, 1_000_000) + ")";
+                // MySQL's bit(8) is a number too: up to 255
+                return column.NativeType == "bit" && column.Precision is > 0 and < 20
+                    ? "f.Random.ULong(1, " + ((1UL << column.Precision) - 1).ToString(CultureInfo.InvariantCulture) + ")"
+                    : "f.Random.ULong(1, " + Small(name, 1_000_000) + ")";
             case "decimal":
                 string maximum = Maximum(column);
                 return "f.Finance.Amount(" + (Money(name) && maximum != "0.9" ? "1" : "0") + ", " + maximum + (maximum.Contains('.') ? "m" : "") + ", " + Scale(column) + ")";
@@ -230,9 +262,30 @@ public static class Fakes
                 return "f.Random.Guid()";
             case "byte[]":
                 return "f.Random.Bytes(" + (column.Size > 0 ? Math.Min(column.Size, 16) : 16) + ")";
+            case "string[]":
+                return Names.IsText(column) ? "new[] { f.Lorem.Word(), f.Lorem.Word() }" : null;
+            case "int[]":
+                return "new[] { f.Random.Int(1, 100), f.Random.Int(1, 100) }";
+            case "long[]":
+                return "new[] { f.Random.Long(1, 100), f.Random.Long(1, 100) }";
+            case "Guid[]":
+                return "new[] { f.Random.Guid(), f.Random.Guid() }";
+            case "bool[]":
+                return "new[] { f.Random.Bool(), f.Random.Bool() }";
             default:
                 return null;
         }
+    }
+
+    // MySQL's YEAR: 1901 to 2155
+    private static bool IsYear(ColumnSchema column) => string.Equals(column.NativeType, "year", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The columns a row needs and nothing here can make up: a type with no rule. Their rows aren't saved until
+    /// Configure gives them one.</summary>
+    public static List<ColumnSchema> Missing(TableSchema table)
+    {
+        var given = new HashSet<string>(Parents(table).SelectMany(p => p.Columns.Select(c => c.Column.Name)));
+        return table.Columns.Cast<ColumnSchema>().Where(c => CanInsert(table) && Names.Written(c) && !c.AllowDBNull && !given.Contains(c.Name) && Rule(c) == null).ToList();
     }
 
     /// <summary>Whether a new row needs a value of its own: the column is in the primary key or a unique index, and
@@ -246,8 +299,9 @@ public static class Fakes
 
     // Text, from the column's name where that says what it holds (and a name column's from its table's: a supplier's is
     // a company's); cut to the column's length. A unique column's has a random part (Fake.Unique), or is only random
-    // letters and digits where it's a code (CategoryId varchar(10)).
-    private static string Text(string name, string table, int size, bool unique)
+    // letters and digits where it's a code (CategoryId varchar(10)). A column whose name says nothing has its default,
+    // which it takes for sure.
+    private static string Text(string name, string table, int size, bool unique, string otherwise)
     {
         // a size the rules' text can't reach is no limit (text, varchar(max), a long varchar)
         if (size >= 1000)
@@ -277,6 +331,8 @@ public static class Fakes
             null;
         if (unique)
             return code || value == null ? "Fake.Code(f, " + Length(size, 10) + ")" : "Fake.Unique(f, " + value + ", " + Length(size, 0) + ")";
+        if (value == null && !code && otherwise != null)
+            return otherwise;
         if (value == null)
             value = code ? "Fake.Code(f, " + Length(size, 10) + ")" :
                     size > 0 && size <= 3 ? "Fake.Code(f, " + size + ")" :

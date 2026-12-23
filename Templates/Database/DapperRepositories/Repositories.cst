@@ -6,29 +6,47 @@
 <%@ Register Name="RepositoryTemplate" Template="Repository.cst" MergeProperties="False" %>
 <%@ Assembly Name="SchemaExplorer" %>
 <%@ Import Namespace="SchemaExplorer" %>
+<%@ Import Namespace="System.Collections.Generic" %>
 <%@ Import Namespace="System.IO" %>
 <%@ Assembly Src="Names.cs" %>
-<%-- The master: for each table, its record (Record.cst) and its repository (Repository.cst), a file each. --%>
+<%-- The master: for each table, its record (Record.cst) and its repository (Repository.cst), a file each; and the list of
+them, its output (Files.txt). --%>
 <% Generate(); %>
 <script runat="template">
 private void Generate()
 {
     Directory.CreateDirectory(OutputDirectory);
-    foreach (TableSchema table in SourceDatabase.Tables)
+    var written = new HashSet<string>();
+    foreach (TableSchema table in Names.Tables(SourceDatabase))
     {
         var record = Create<RecordTemplate>();
         record.Table = table;
         record.Namespace = Namespace;
-        string recordFile = Path.Combine(OutputDirectory, Names.Entity(table) + ".cs");
-        record.RenderToFile(recordFile, true);
-        Response.WriteLine(recordFile);
+        Write(record, Names.Entity(table) + ".cs");
 
         var repository = Create<RepositoryTemplate>();
         repository.Table = table;
         repository.Namespace = Namespace;
-        string repositoryFile = Path.Combine(OutputDirectory, Names.Repository(table) + ".cs");
-        repository.RenderToFile(repositoryFile, true);
-        Response.WriteLine(repositoryFile);
+        Write(repository, Names.Repository(table) + ".cs");
     }
+    void Write(CodeTemplate template, string name)
+    {
+        string file = Path.Combine(OutputDirectory, name);
+        template.RenderToFile(file, true);
+        written.Add(Path.GetFullPath(file));
+        Response.WriteLine(file);
+    }
+
+    // the files the last run listed (Files.txt, beside them) that this one didn't write: their tables are gone.
+    // RemoveOutput: cs generate removes them, and cs check says they're out of date.
+    string list = Path.Combine(OutputDirectory, "Files.txt");
+    string folder = Path.GetFullPath(OutputDirectory) + Path.DirectorySeparatorChar;
+    if (File.Exists(list))
+        foreach (string line in File.ReadAllLines(list))
+        {
+            string file = line.Trim();
+            if (file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && Path.GetFullPath(file).StartsWith(folder) && !written.Contains(Path.GetFullPath(file)))
+                RemoveOutput(file);
+        }
 }
 </script>

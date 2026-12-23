@@ -24,33 +24,56 @@ public static class Names
 
     // ---------------------------------------------------------------- C#
 
+    /// <summary>The tables that get a record and a repository: all but temporal tables' history tables, which the
+    /// database writes.</summary>
+    public static List<TableSchema> Tables(DatabaseSchema database) =>
+        database.Tables.Cast<TableSchema>().Where(t => !Flag(t, "CS_IsHistoryTable")).ToList();
+
     /// <summary>The record's name: the table's in Pascal case, singular (Orders: Order); with its owner's in front when
     /// another owner has a table that would have the same name; with Entity after it when it's the name of a type the
-    /// generated code uses (Task: TaskEntity, Guid: GuidEntity).</summary>
-    public static string Entity(TableSchema table)
-    {
-        string name = Name(table);
-        return Taken(name) ? name + "Entity" : name;
-    }
-
-    // The table's name for its record, before Entity() makes it one no type has.
-    private static string Name(TableSchema table)
-    {
-        string name = Bare(table);
-        bool twice = BareNames.GetValue(table.Database.Tables, tables => tables.Cast<TableSchema>().GroupBy(Bare).ToDictionary(g => g.Key, g => g.Count()))
-            .TryGetValue(name, out int count) && count > 1;
-        return twice ? Identifier(StringUtil.ToPascalCase(table.Owner)) + name : name;
-    }
-
-    private static string Bare(TableSchema table) => Identifier(StringUtil.ToSingular(StringUtil.ToPascalCase(table.Name)));
-
-    // How many of a database's tables have each name, worked out once (Name asked every table each time: a database of
-    // 600 tables took minutes); a schema read again is a new collection.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<string, int>> BareNames =
-        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<string, int>>();
+    /// generated code uses (Task: TaskEntity, Guid: GuidEntity); and with a number when another table has that name all
+    /// the same (Foo_Bar next to FooBar: FooBar2). No two differ only in case: their files would be one on
+    /// Windows.</summary>
+    public static string Entity(TableSchema table) => NamesOf(table).Entity;
 
     /// <summary>The repository's name: OrderRepository (Task: TaskRepository).</summary>
-    public static string Repository(TableSchema table) => Name(table) + "Repository";
+    public static string Repository(TableSchema table) => NamesOf(table).Repository;
+
+    private static (string Entity, string Repository) NamesOf(TableSchema table) => TableNames.GetValue(table.Database.Tables, Allocate)[(table.Owner, table.Name)];
+
+    // The names of a database's tables, each once: worked out together, once for a database (a name depends on the other
+    // tables': asking them each time took minutes for 600 tables). A schema read again is a new collection.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Repository)>> TableNames =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), (string Entity, string Repository)>>();
+
+    private static Dictionary<(string, string), (string Entity, string Repository)> Allocate(TableSchemaCollection tables)
+    {
+        // each table's name before Entity or a number goes after it: with its owner's where another owner has it too (by
+        // the tables themselves: two whose names differ only in case are equal, and PostgreSQL has them)
+        IEqualityComparer<TableSchema> itself = ReferenceEqualityComparer.Instance;
+        var bare = tables.Cast<TableSchema>().ToDictionary(t => t, t => Identifier(StringUtil.ToSingular(StringUtil.ToPascalCase(t.Name))), itself);
+        var shared = new HashSet<string>(bare.GroupBy(b => b.Value, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(b => b.Key.Owner).Distinct().Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
+        var names = bare.ToDictionary(b => b.Key, b => shared.Contains(b.Value) ? Identifier(StringUtil.ToPascalCase(b.Key.Owner)) + b.Value : b.Value, itself);
+        string Unique(HashSet<string> used, string name)
+        {
+            string unique = name;
+            for (int i = 2; !used.Add(unique); i++)
+                unique = name + i;
+            return unique;
+        }
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entity = new Dictionary<TableSchema, string>(itself);
+        // of two tables with one name, the one called that keeps it (FooBar, not Foo_Bar); then by their names, so that the
+        // same database always gives the same ones
+        var ordered = names.Keys.OrderBy(t => names[t] == bare[t] && !Taken(names[t]) ? 0 : 1)
+            .ThenBy(t => t.Name == names[t] ? 0 : string.Equals(t.Name, names[t], StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+            .ThenBy(t => t.Owner, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal).ToList();
+        foreach (var table in ordered)
+            entity[table] = Unique(used, Taken(names[table]) ? names[table] + "Entity" : names[table]);
+        return ordered.ToDictionary(t => (t.Owner, t.Name),
+            t => (entity[t], Unique(used, (Taken(names[t]) && entity[t] == names[t] + "Entity" ? names[t] : entity[t]) + "Repository")));
+    }
 
     // The types a record's name mustn't be: in its own namespace it would hide one the generated code uses there
     // (Task: async Task), and elsewhere it would be ambiguous with one a file imports (Guid, with ImplicitUsings).
@@ -85,11 +108,11 @@ public static class Names
 
     /// <summary>A column's property: its name in Pascal case (order_id: OrderId), not the record's own name nor one it
     /// has already (Equals: EqualsValue), and once.</summary>
-    public static string Property(ColumnSchema column)
+    public static string Property(ColumnSchema column) => PropertyNames.GetValue(column.Table.Columns, columns =>
     {
-        var names = new Dictionary<ColumnSchema, string>();
+        var names = new Dictionary<string, string>();
         var taken = new HashSet<string>(Inherited) { Entity(column.Table) };
-        foreach (ColumnSchema c in column.Table.Columns)
+        foreach (ColumnSchema c in columns)
         {
             string name = Identifier(StringUtil.ToPascalCase(c.Name));
             if (taken.Contains(name))
@@ -97,10 +120,14 @@ public static class Names
             for (int i = 2; taken.Contains(name); i++)
                 name = Identifier(StringUtil.ToPascalCase(c.Name)) + i;
             taken.Add(name);
-            names[c] = name;
+            names[c.Name] = name;
         }
-        return names[column];
-    }
+        return names;
+    })[column.Name];
+
+    // A table's properties' names, worked out once
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>> PropertyNames =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<ColumnSchemaCollection, Dictionary<string, string>>();
 
     /// <summary>A method parameter: the name in camel case (OrderId: orderId, LineItem: lineItem), @class for a
     /// keyword, and not a name the repository's methods use themselves.</summary>
@@ -113,8 +140,13 @@ public static class Names
     }
 
     /// <summary>"required " for a column a new record must set: one that can't be null and that the database doesn't
-    /// number itself.</summary>
-    public static string Required(ColumnSchema column) => !column.AllowDBNull && !IsIdentity(column) ? "required " : "";
+    /// write itself.</summary>
+    public static string Required(ColumnSchema column) => !column.AllowDBNull && Written(column) ? "required " : "";
+
+    /// <summary>What a property that isn't required starts with, where null would be a warning: the text or bytes of a
+    /// column the database writes (a rowversion).</summary>
+    public static string Initial(ColumnSchema column) =>
+        !column.AllowDBNull && !Written(column) && column.GetClrType(TypeMapping.Modern) is { IsValueType: false } ? " = null!;" : "";
 
     // ---------------------------------------------------------------- SQL
 
@@ -174,22 +206,46 @@ public static class Names
             : Column(column) + " AS " + Quote(column.Table.Database, Property(column));
 
     /// <summary>"x" = @X: the column, and the parameter Dapper fills from its property.</summary>
-    public static string Assignment(ColumnSchema column) => Column(column) + " = @" + Property(column);
+    public static string Assignment(ColumnSchema column) => Column(column) + " = " + Value(column);
+
+    /// <summary>@X, the parameter Dapper fills from a column's property. PostgreSQL takes a string for jsonb, xml or an
+    /// enum only as one: @X::jsonb.</summary>
+    public static string Value(ColumnSchema column) => "@" + Property(column) + Cast(column);
+
+    // the text types a string goes into as it is
+    private static readonly HashSet<string> TextTypes = new HashSet<string>
+        { "text", "varchar", "character varying", "bpchar", "char", "character", "name", "citext" };
+
+    /// <summary>Whether a string column, or an array of strings, is of a type of text (not PostgreSQL's jsonb or an
+    /// enum).</summary>
+    public static bool IsText(ColumnSchema column) => TextTypes.Contains(column.NativeType.EndsWith("[]") ? column.NativeType.Substring(0, column.NativeType.Length - 2) : column.NativeType);
+
+    private static string Cast(ColumnSchema column)
+    {
+        if (ProviderName(column.Table.Database) != "PostgreSQLSchemaProvider")
+            return "";
+        string type = column.NativeType;
+        string element = type.EndsWith("[]") ? type.Substring(0, type.Length - 2) : type;
+        var clr = column.GetClrType(TypeMapping.Modern);
+        if (clr != typeof(string) && clr != typeof(string[]) || IsText(column))
+            return "";
+        return "::" + (System.Text.RegularExpressions.Regex.IsMatch(element, "^[a-z_][a-z0-9_ ]*$") ? element : Quote(column.Table.Database, element)) + type.Substring(element.Length);
+    }
 
     /// <summary>Whether the database numbers the column itself (an identity, serial, auto_increment or SQLite's
     /// INTEGER PRIMARY KEY AUTOINCREMENT): CS_IsIdentity, which a provider may not give.</summary>
     public static bool IsIdentity(ColumnSchema column) => Flag(column, "CS_IsIdentity");
 
     /// <summary>Whether an INSERT or UPDATE writes the column: not one the database writes (an identity, a computed
-    /// column, a SQL Server rowversion).</summary>
+    /// column, a temporal table's period, a SQL Server rowversion).</summary>
     public static bool Written(ColumnSchema column) =>
-        !IsIdentity(column) && !Flag(column, "CS_IsComputed") &&
+        !IsIdentity(column) && !Flag(column, "CS_IsComputed") && !Flag(column, "CS_IsGeneratedAlways") &&
         !((column.NativeType == "timestamp" || column.NativeType == "rowversion") &&
           column.GetClrType(TypeMapping.Modern) == typeof(byte[]));
 
     // A true/false extended property; false where the provider doesn't give it.
-    private static bool Flag(ColumnSchema column, string name) =>
-        bool.TryParse(Convert.ToString(column.ExtendedProperties[name]?.Value), out bool value) && value;
+    private static bool Flag(SchemaObjectBase item, string name) =>
+        bool.TryParse(Convert.ToString(item.ExtendedProperties[name]?.Value), out bool value) && value;
 
     /// <summary>The table's key columns, in the table's column order (none without a primary key): a provider may give
     /// them in another (the PostgreSQL providers give them by name), and they're the order of a method's parameters.</summary>
