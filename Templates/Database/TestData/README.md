@@ -29,7 +29,9 @@ var values = Data.Products.Build();                                         // n
   column's name picks the kind of value where it says what it holds: `Email`, `FirstName`, `City`, `Zip`, `Phone`,
   `Image`, `Locale`. The rules are [Bogus](https://github.com/bchavez/Bogus) rules. A `CHECK` isn't in the schema: a
   text column whose name says nothing has its default (`'home'`), and any other rule is yours to give (`Configure`,
-  below). Generating warns of a column that needs a value and has a type with no rule.
+  below). If a required column has no rule, or the schema lists partitions without their bounds, generation warns
+  and leaves out that table's tests. Its builder is still available for your own tests. For a table with a single
+  byte key and no parent, `BuildAsync` checks which keys are already in use before picking one.
 - **Keys and unique columns are new each time:** a code for `CategoryId varchar(10)`, a random part in front of a
   username. The database numbers an identity (`AUTOINCREMENT`, `IDENTITY`, `serial`) itself.
 - **Foreign keys refer to rows that are there.** `CreateAsync` and `BuildAsync` make the rows a row refers to first

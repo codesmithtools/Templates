@@ -16,6 +16,7 @@
     ColumnSchema newKey = Names.GeneratedKey(Table);
     var parents = Fakes.Parents(Table);
     bool canInsert = Fakes.CanInsert(Table);
+    bool byteKey = canInsert && newKey == null && key.Count == 1 && parents.Count == 0 && key[0].GetCSharpTypeName() == "byte";
     string parameters = string.Concat(parents.Select(p => Names.Entity(p.Table) + "? " + p.Parameter + " = null, "));
     string arguments = string.Concat(parents.Select(p => p.Parameter + ", "));
     // each foreign key's columns from its parent's, once each
@@ -79,7 +80,25 @@ public sealed partial class <%= Fakes.Builder(Table) %>
         OnBuilt(ref <%= row %>);
         return <%= row %>;
     }
-<% if (parents.Count == 0) { %>
+<% if (byteKey) { string id = Names.Property(key[0]); %>
+
+    /// <summary>Pick a free key before applying any changes. A byte has only 256 possible values.</summary>
+    public async Task<<%= entity %>> BuildAsync(Func<<%= entity %>, <%= entity %>>? change = null, CancellationToken cancellationToken = default)
+    {
+        var <%= row %> = Build();
+        var rows = await new <%= Names.Repository(Table) %>(data.Connection).GetAllAsync(cancellationToken);
+        var used = new bool[256];
+        foreach (var existing in rows)
+            used[existing.<%= id %>] = true;
+        if (Array.TrueForAll(used, taken => taken))
+            throw new InvalidOperationException("All 256 keys are in use.");
+        byte candidate = <%= row %>.<%= id %>;
+        while (used[candidate])
+            candidate = unchecked((byte)(candidate + 1));
+        <%= row %> = <%= row %> with { <%= id %> = candidate };
+        return change is null ? <%= row %> : change(<%= row %>);
+    }
+<% } else if (parents.Count == 0) { %>
 
     /// <summary>A row's values, not saved (as <see cref="Build"/> makes them); <paramref name="change"/> changes them.</summary>
     public Task<<%= entity %>> BuildAsync(Func<<%= entity %>, <%= entity %>>? change = null, CancellationToken cancellationToken = default)
