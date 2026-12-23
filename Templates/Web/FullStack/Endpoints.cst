@@ -245,8 +245,11 @@ public static class <%= entity %>Endpoints
                 return <%= api %>.Invalid("<%= Web.Json(column) %>", <%= Ui.Ts(Ui.Label(column) + " is an alternate key and can't be changed after creation.") %>);
 <% } %>
 <% if (version != null) { %>
-            if (request.<%= Names.Property(version) %> != null) // the row as it was read: refused where someone else has changed it since
-                db.Entry(entity).Property(e => e.<%= Names.Property(version) %>).OriginalValue = request.<%= Names.Property(version) %>;
+            // A stale save is a conflict even when no values differ and EF won't issue an UPDATE.
+            // EF also checks the loaded version if the row changes between this read and the UPDATE.
+            if (request.<%= Names.Property(version) %> != null && !request.<%= Names.Property(version) %>.AsSpan().SequenceEqual(entity.<%= Names.Property(version) %>))
+                return TypedResults.Problem(statusCode: StatusCodes.Status409Conflict, title: "Someone else changed it.",
+                    detail: <%= saveProblem %>.Of(<%= saveRefusal %>.Changed).Detail, extensions: new Dictionary<string, object?> { ["refusal"] = "changed" });
 <% } %>
             request.<%= Web.ApplyTo(Table) %>(entity);
             if (await <%= api %>.SaveAsync(db, environment, <%= explain %>, cancellationToken) is { } problem)

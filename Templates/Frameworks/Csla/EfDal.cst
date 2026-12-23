@@ -105,7 +105,9 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
         var entity = await db.<%= set %>.FindAsync(<%= string.Join(", ", key.Select(c => "data." + Model.Property(c))) %>)
             ?? throw new DataNotFoundException(<%= Model.Literal(Table.Name) %>, <%= string.Join(", ", key.Select(c => "data." + Model.Property(c))) %>);
 <% if (rowVersion != null) { %>
-        db.Entry(entity).Property(e => e.<%= Names.Property(rowVersion) %>).OriginalValue = data.<%= Model.Property(rowVersion) %>; // as it was read
+        // Check even a no-op save. EF checks the loaded version again on UPDATE.
+        if (!data.<%= Model.Property(rowVersion) %>.AsSpan().SequenceEqual(entity.<%= Names.Property(rowVersion) %>))
+            throw new ConcurrencyException("The row changed since it was read.");
 <% } %>
 <% foreach (ColumnSchema column in included.Where(c => !c.IsPrimaryKeyMember && !Model.Generated(c) && !model.AlternateKey(c))) { %>
         entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %>;
