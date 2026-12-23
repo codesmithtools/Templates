@@ -52,3 +52,8 @@ internal sealed class StoreTypeStringMapping : Microsoft.EntityFrameworkCore.Sto
     }
 }
 <% } %>
+<script runat="template">
+// The context's file, as Entities.cst names it (AppDbContext.cs).
+public override string GetFileName() =>
+    string.IsNullOrWhiteSpace(ContextName) ? base.GetFileName() : ContextName.Trim() + ".cs";
+</script>
