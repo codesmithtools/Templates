@@ -12,7 +12,7 @@
 <%@ Import Namespace="System.Linq" %>
 <%@ Import Namespace="System.Text" %>
 
-USE <%= Quote(SourceTable.Database.Name) %>
+<% CheckValues(); %>USE <%= Quote(SourceTable.Database.Name) %>
 GO
 
 -- The rows of <%= SourceTable.FullName %>, scripted by CodeSmith Generator. In one transaction: if a row can't be
@@ -58,9 +58,10 @@ private DataTable SourceTableData
 	}
 }
 
-// The columns a script can insert into: not a computed column or a rowversion, which the database writes.
+// The columns a script can insert into: not a computed column, a rowversion or a temporal table's period, which the
+// database writes.
 private System.Collections.Generic.List<ColumnSchema> Columns =>
-	SourceTable.Columns.Cast<ColumnSchema>().Where(c => !Flag(c, "CS_IsComputed") && !IsRowVersion(c)).ToList();
+	SourceTable.Columns.Cast<ColumnSchema>().Where(c => !Flag(c, "CS_IsComputed") && !Flag(c, "CS_IsGeneratedAlways") && !IsRowVersion(c)).ToList();
 
 private bool HasIdentity => Columns.Any(c => Flag(c, "CS_IsIdentity"));
 
@@ -69,8 +70,19 @@ private string TableName => GetTableOwner() + Quote(SourceTable.Name);
 private static bool Flag(ColumnSchema column, string name) =>
 	bool.TryParse(Convert.ToString(column.ExtendedProperties[name]?.Value), out bool value) && value;
 
+// SQL Server's timestamp is bytes the database writes; any other database's is a date and time.
 private static bool IsRowVersion(ColumnSchema column) =>
-	column.NativeType.Equals("timestamp", StringComparison.OrdinalIgnoreCase) || column.NativeType.Equals("rowversion", StringComparison.OrdinalIgnoreCase);
+	(column.NativeType.Equals("timestamp", StringComparison.OrdinalIgnoreCase) || column.NativeType.Equals("rowversion", StringComparison.OrdinalIgnoreCase)) &&
+	column.GetClrType(TypeMapping.Modern) == typeof(byte[]);
+
+// The values T-SQL has no literal for stop it before it writes anything: the script starts with a DELETE.
+private void CheckValues()
+{
+	var problems = Columns.Where(c => SourceTableData.Rows.Cast<DataRow>().Any(row => TryLiteral(row[c.Name]) == null))
+		.Select(c => SourceTable.Name + "." + c.Name + " (" + c.NativeType + ")").ToList();
+	if (problems.Count > 0)
+		throw new NotSupportedException("T-SQL has no literal for the values of " + string.Join(", ", problems) + ", so no script is written. Convert them in Literal, or leave " + (problems.Count == 1 ? "the column" : "the columns") + " out in Columns (both in ScriptTableData.cst).");
+}
 
 // A name in T-SQL: [Order], [Bracket]]Name]
 public static string Quote(string name)
@@ -91,6 +103,12 @@ public string GetTableRowValues(DataRow row)
 // A value as a T-SQL literal, the same in any culture: 12.34, N'it''s', 1 (a bit), 0x0A0B, '2026-11-20T09:30:00.000'.
 public string Literal(object value)
 {
+	return TryLiteral(value) ?? throw new NotSupportedException("T-SQL has no literal for " + value + ".");
+}
+
+// The same, or null for a value T-SQL has no literal for: an array, a range, a time of more than a day, NaN.
+private string TryLiteral(object value)
+{
 	switch (value)
 	{
 		case null:
@@ -101,17 +119,33 @@ public string Literal(object value)
 		case byte[] bytes:
 			return "0x" + Convert.ToHexString(bytes);
 		case DateTime dateTime:
-			return "'" + dateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture) + "'";
+			return "'" + dateTime.ToString("yyyy-MM-dd'T'HH:mm:ss" + Fraction(dateTime.Ticks), CultureInfo.InvariantCulture) + "'";
 		case DateTimeOffset offset:
 			return "'" + offset.ToString("yyyy-MM-dd HH:mm:ss.fffffff zzz", CultureInfo.InvariantCulture) + "'";
+		case DateOnly date:
+			return "'" + date.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "'";
+		case TimeOnly time:
+			return "'" + time.ToString("HH:mm:ss" + Fraction(time.Ticks), CultureInfo.InvariantCulture) + "'";
 		case TimeSpan time:
-			return "'" + time.ToString("c", CultureInfo.InvariantCulture) + "'";
+			return time < TimeSpan.Zero || time >= TimeSpan.FromDays(1) ? null : "'" + time.ToString("c", CultureInfo.InvariantCulture) + "'";
+		case double number:
+			return double.IsFinite(number) ? number.ToString(CultureInfo.InvariantCulture) : null;
+		case float number:
+			return float.IsFinite(number) ? number.ToString(CultureInfo.InvariantCulture) : null;
 		case sbyte _: case byte _: case short _: case ushort _: case int _: case uint _: case long _: case ulong _:
-		case decimal _: case double _: case float _:
+		case decimal _:
 			return Convert.ToString(value, CultureInfo.InvariantCulture);
-		default:
+		case string _: case char _: case Guid _:
 			return "N'" + PrepareValue(Convert.ToString(value, CultureInfo.InvariantCulture)) + "'";
+		default:
+			return null;
 	}
+}
+
+// A second's fraction: three digits, all a datetime takes, or seven where the value has more (datetime2(7)).
+private static string Fraction(long ticks)
+{
+	return ticks % TimeSpan.TicksPerMillisecond == 0 ? ".fff" : ".fffffff";
 }
 
 public string PrepareValue(string value)

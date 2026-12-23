@@ -21,6 +21,11 @@ source from `cs datasource list`:
 cs generate ScriptTableData.csp -p:SourceTable=<data source>.dbo.Product
 ```
 
+Values are written in full: dates and times to the last of their digits, decimals and floats as they are, the same in
+any culture. The columns the database writes itself are left out (computed ones, a `rowversion`, a temporal table's
+period). A value T-SQL has no literal for (PostgreSQL's arrays, a time of more than a day) stops it with the column's
+name, before a script is written.
+
 The script names the table as its database does, with its schema: `[dbo].[Product]`. A database's default schema
 that SQL Server doesn't have, PostgreSQL's `public` and SQLite's `main`, is left out: `[product]`. From Oracle, the
 schema is the table's owner (`[PETSHOP].[PRODUCT]`) and the `USE` line names Oracle's data source: change both to the
