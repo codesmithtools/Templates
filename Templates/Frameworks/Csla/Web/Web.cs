@@ -292,7 +292,7 @@ public static class Web
         {
             case Web.Kind.Lookup:
                 if (Model.Friendly(column).EndsWith(" ID"))
-                    attributes.Insert(1, "Label=\"" + Singular(LookupOf(model, column)) + "\"");
+                    attributes.Insert(1, "Label=\"" + Model.Friendly(column)[..^3] + "\"");
                 attributes.Add("Items=\"" + Web.LookupField(Web.LookupOf(model, column)) + "\"");
                 return "<LookupField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Integer:

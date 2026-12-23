@@ -2,7 +2,7 @@
 @inherits FieldBase
 
 <FieldFrame Field="this" NoStateIcon>
-    <LookupPicker Id="@Id" Items="Items" Value="Info.Value" ValueChanged="Set" AllowNone="IsNullable" ReadOnly="!CanWrite"
+    <LookupPicker Id="@Id" Items="Items" Value="Info.Value" ValueChanged="Set" AllowNone="@(!Required && IsNullable)" ReadOnly="!CanWrite"
                   Invalid="Invalid" AriaLabel="@LabelText" AriaDescribedBy="@MessageId" OnTouched="Touch"
                   Placeholder="@(Placeholder ?? "Choose " + LabelText.ToLowerInvariant() + "…")" />
 </FieldFrame>

@@ -145,6 +145,9 @@ public partial class <%= name %> : BusinessBase<<%= name %>>
     private async Task <%= create %>()
     {
 <% } %>
+<% foreach (ColumnSchema column in columns.Where(Model.IsList)) { %>
+        LoadProperty(<%= Model.Info(column) %>, new <%= Model.FieldType(column) %>());
+<% } %>
 <% foreach (ColumnSchema column in defaults) { %>
         LoadProperty(<%= Model.Info(column) %>, <%= Model.Default(column) %>); // the column's default
 <% } %>

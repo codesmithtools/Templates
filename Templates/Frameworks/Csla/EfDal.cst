@@ -110,7 +110,13 @@ public partial class <%= name %>(<%= ContextName %> db) : <%= Model.DalInterface
             throw new ConcurrencyException("The row changed since it was read.");
 <% } %>
 <% foreach (ColumnSchema column in included.Where(c => !c.IsPrimaryKeyMember && !Model.Generated(c) && !model.AlternateKey(c))) { %>
+<% if (column.AllowDBNull && (Model.Type(column) == "string" || Model.IsList(column))) { %>
+        // The editor displays both null and empty as blank. Preserve an existing empty value.
+        if (data.<%= Model.Property(column) %> != null || entity.<%= Names.Property(column) %> is not { Length: 0 })
+            entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %>;
+<% } else { %>
         entity.<%= Names.Property(column) %> = data.<%= Model.Property(column) %>;
+<% } %>
 <% } %>
         OnUpdating(data, entity);
         await db.SaveAsync();
