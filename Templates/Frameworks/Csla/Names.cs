@@ -170,7 +170,7 @@ public static class Names
     // What a class has already, or a record (DTOs): a column of one's name (Equals) gets Value after it, as one of the
     // class's own name does (a record's second Equals is CS0102; a class's hides object's)
     private static readonly string[] Inherited =
-        { "Equals", "GetHashCode", "GetType", "ToString", "Finalize", "MemberwiseClone", "EqualityContract", "PrintMembers", "Deconstruct" };
+        { "Equals", "GetHashCode", "GetType", "ToString", "Finalize", "MemberwiseClone", "Clone", "EqualityContract", "PrintMembers", "Deconstruct" };
 
     /// <summary>A column's property: its name in Pascal case (order_id: OrderId), not the class's own name nor one it
     /// has already (Equals: EqualsValue), and once, in any case (Id next to ID is Id2: in JSON both would be id).</summary>

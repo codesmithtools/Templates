@@ -30,11 +30,12 @@ public static string FileName(TableSchema table) => NamesOf(table).File;
 // A column's property: its name in Pascal case, once, and not the record's own (Task in Task: TaskValue).
 public static string PropertyName(ColumnSchema column)
 {
-    var used = new HashSet<string> { RecordName(column.Table) };
+    var used = new HashSet<string> { RecordName(column.Table), "Equals", "GetHashCode", "GetType", "ToString",
+        "Finalize", "MemberwiseClone", "Clone", "EqualityContract", "PrintMembers", "Deconstruct" };
     foreach (ColumnSchema c in column.Table.Columns)
     {
         string name = Identifier(c.Name);
-        name = Once(used, name == RecordName(column.Table) ? name + "Value" : name);
+        name = Once(used, used.Contains(name) ? name + "Value" : name);
         if (c.Name == column.Name)
             return name;
     }
@@ -50,7 +51,9 @@ private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Tab
 // number (FooBar2). No two differ only in case: on Windows their files would be one.
 private static Dictionary<(string, string), (string Record, string File)> NameAll(TableSchemaCollection tables)
 {
-    var records = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    // A record named DateTime would change the type of a date in every other record.
+    var records = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        { "DateOnly", "DateTime", "DateTimeOffset", "TimeOnly", "TimeSpan", "Guid", "System" };
     var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     var names = new Dictionary<(string, string), (string Record, string File)>();
     var owners = tables.Cast<TableSchema>().GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)

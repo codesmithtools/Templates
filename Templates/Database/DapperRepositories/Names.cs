@@ -104,7 +104,7 @@ public static class Names
     // What a record has already: a column of one's name (Equals) gets Value after it, as one of the record's own name
     // does (a second Equals is CS0102)
     private static readonly string[] Inherited =
-        { "Equals", "GetHashCode", "GetType", "ToString", "Finalize", "MemberwiseClone", "EqualityContract", "PrintMembers", "Deconstruct" };
+        { "Equals", "GetHashCode", "GetType", "ToString", "Finalize", "MemberwiseClone", "Clone", "EqualityContract", "PrintMembers", "Deconstruct" };
 
     /// <summary>A column's property: its name in Pascal case (order_id: OrderId), not the record's own name nor one it
     /// has already (Equals: EqualsValue), and once.</summary>
