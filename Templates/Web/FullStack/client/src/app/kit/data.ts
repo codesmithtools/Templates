@@ -3,6 +3,7 @@
 import { useEffect, useReducer, useRef } from "react";
 import type { Referred } from "./cells.tsx";
 import { fieldNamed, tableNamed } from "./config.ts";
+import { sameKey } from "./format.ts";
 import type { Field, Relation, Row, Table } from "./types.ts";
 
 interface Entry {
@@ -115,7 +116,8 @@ export function invalidateTable(name: string) {
 // rows by table, columns and values ("categories|categoryId|["BIRDS"]"): null where there's none
 const referenced = new Map<string, Row | null>();
 
-const referenceKey = (table: string, columns: string[], tuple: unknown[]) => `${table}|${columns.join(",")}|${JSON.stringify(tuple)}`;
+const referenceKey = (table: Table, columns: string[], tuple: unknown[]) =>
+  `${table.name}|${columns.join(",")}|${JSON.stringify(tuple.map((value, i) => sameKey(fieldNamed(table, columns[i]), value)))}`;
 
 /** The rows of a table that values of its columns name (a page's references: the categories of a list of products),
  * read together, by the list's filters; finds one by its values. */
@@ -127,7 +129,7 @@ export function useReferenced(table: Table | undefined, columns: string[], tuple
     const seen = new Set<string>();
     for (const tuple of tuples) {
       if (tuple.some((value) => value === null || value === undefined)) continue;
-      const key = referenceKey(table.name, columns, tuple);
+      const key = referenceKey(table, columns, tuple);
       if (referenced.has(key) || seen.has(key)) continue;
       seen.add(key);
       missing.push(tuple);
@@ -139,14 +141,14 @@ export function useReferenced(table: Table | undefined, columns: string[], tuple
     const filter: Record<string, unknown[]> = {};
     columns.forEach((_, i) => (filter[filters[i]!] = [...new Set(missing.map((tuple) => tuple[i]))]));
     const page = await table.api.list({ filter, pageSize: 500 });
-    for (const row of page.items) referenced.set(referenceKey(table.name, columns, columns.map((name) => row[name])), row);
+    for (const row of page.items) referenced.set(referenceKey(table, columns, columns.map((name) => row[name])), row);
     for (const tuple of missing) {
-      const key = referenceKey(table.name, columns, tuple);
+      const key = referenceKey(table, columns, tuple);
       if (!referenced.has(key)) referenced.set(key, null);
     }
     return page.items;
   }, 60000);
-  return (tuple) => (table ? referenced.get(referenceKey(table.name, columns, tuple)) : undefined);
+  return (tuple) => (table ? referenced.get(referenceKey(table, columns, tuple)) : undefined);
 }
 
 /** What a row refers to: for each of the table's references, the row it names (null: none; undefined: not read yet). */

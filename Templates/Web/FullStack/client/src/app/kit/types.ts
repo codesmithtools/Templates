@@ -34,8 +34,9 @@ export interface Field<R = Row> {
   maxLength?: number;
   /** A bit string's bits, where it has just so many (PostgreSQL's bit(8)). */
   minLength?: number;
-  min?: number;
-  max?: number;
+  /** The least and the most a whole number is (a bigint's as text). */
+  min?: number | string;
+  max?: number | string;
   precision?: number;
   scale?: number;
   /** A new row's value ("now" for the time; a list's items). */
@@ -47,6 +48,12 @@ export interface Field<R = Row> {
   /** A date and time with a time zone (timestamptz, datetimeoffset): the API has it in UTC (or with an offset), the
    * form in the browser's time. */
   zoned?: boolean;
+  /** A date or time that's UTC without saying so (its default is the UTC time): the form shows and sends it as it is, and
+   * Now is UTC's. */
+  utc?: boolean;
+  /** A number the API has as text (a bigint, a decimal of more than 15 digits), as JavaScript's numbers would round it:
+   * it's shown, checked and sent as text. */
+  exact?: boolean;
   sortable?: boolean;
   /** The list's filter by it (its query parameter), where there's one. */
   filter?: string;

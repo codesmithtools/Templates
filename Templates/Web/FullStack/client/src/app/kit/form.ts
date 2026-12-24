@@ -2,7 +2,8 @@
 // kind and limits say before it's sent; then the request's schema (the client's Zod schema) checks the rest. What
 // the API says is wrong (a ProblemDetails) goes back to the fields it names.
 import type { z } from "zod";
-import { formatDecimal, formatInteger, formatMoney } from "./format.ts";
+import { pickedFrom } from "./config.ts";
+import { formatDecimal, formatInteger, formatMoney, fromText } from "./format.ts";
 import type { Field, FieldKind, FormValue, Row, Table } from "./types.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -18,8 +19,26 @@ function local(date: Date, kind: FieldKind): string {
   return kind === "date" ? day : kind === "time" ? time + ":00" : `${day}T${time}`;
 }
 
-/** Now, as a date, a datetime-local or a time input has it. */
-const now = (kind: FieldKind): string => local(new Date(), kind);
+/** Now, as a field's date, datetime-local or time input has it: the browser's time, or UTC's for a UTC field. */
+export function now(field: Field, seconds = false): string {
+  const date = new Date();
+  if (field.utc) date.setMinutes(date.getMinutes() + date.getTimezoneOffset());
+  const text = local(date, field.kind);
+  return seconds && field.kind === "time" ? text.slice(0, 6) + pad(date.getSeconds()) : text;
+}
+
+/** A number as it's typed (1,234.50 or +.5), as the API reads it: 1234.50, 0.5. */
+export function plain(text: string): string {
+  const [, sign = "", whole = "", fraction = ""] = /^([-+]?)(\d*)(?:\.(\d*))?$/.exec(text.trim().replace(/[,\s]/g, "")) ?? [];
+  return whole + fraction === "" ? text.trim() : (sign === "-" ? "-" : "") + (whole || "0") + (fraction && "." + fraction);
+}
+
+// a number's text as the API takes it: a number, or its text where the field is exact
+const fromNumber = (field: Field, text: string): number | string => (field.exact ? plain(text) : Number(plain(text)));
+
+// a whole number's text, at least and at most: of any size (a bigint's)
+const within = (text: string, min: number | string | undefined, max: number | string | undefined): boolean =>
+  (min === undefined || BigInt(text) >= BigInt(min)) && (max === undefined || BigInt(text) <= BigInt(max));
 
 /** Whether two form values are the same (a list's items too). */
 export const sameValue = (a: FormValue | undefined, b: FormValue | undefined): boolean =>
@@ -30,8 +49,10 @@ export const emptyValue = (value: FormValue | undefined): boolean =>
   value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 
 /** A field's value in its input: the API's value as text (a date as its input has it, a zoned one in the browser's
- * time), a bool, a list's items as text, or null. */
-export function toFormValue(field: Field, value: unknown): FormValue {
+ * time), a bool, a list's items as text, or null. A picked row's (config.ts's pickedFrom) is as the API has it, every
+ * digit of a time and its offset: it has to be that row's. */
+export function toFormValue(field: Field, value: unknown, picked = false): FormValue {
+  if (picked) return value === null || value === undefined ? "" : String(value);
   if (field.kind === "boolean") return value === null || value === undefined ? (field.nullable ? null : false) : Boolean(value);
   if (field.kind === "list") return Array.isArray(value) ? value.map((item) => (item === null || item === undefined ? "" : String(item))) : value === null || value === undefined || value === "" ? [] : [String(value)];
   if (value === null || value === undefined) return "";
@@ -60,9 +81,10 @@ export function toFormValue(field: Field, value: unknown): FormValue {
 }
 
 /** A new row's value of a field: its default (now, for "now"), or nothing. */
-export function defaultFormValue(field: Field): FormValue {
+export function defaultFormValue(field: Field, picked = false): FormValue {
+  if (picked) return toFormValue(field, field.default === "now" ? null : field.default, true);
   if (field.kind === "boolean" && field.defaulted && field.default === undefined) return null;
-  if (field.default === "now" && ["date", "datetime", "time"].includes(field.kind)) return now(field.kind);
+  if (field.default === "now" && ["date", "datetime", "time"].includes(field.kind)) return now(field);
   if (field.default !== undefined) return toFormValue(field, field.default);
   return toFormValue(field, null);
 }
@@ -71,20 +93,21 @@ const numeric = (kind: FieldKind | undefined) => kind === "integer" || kind === 
 
 /** A field's input as the API takes it: a number, a bool, text, a list, or null for nothing; undefined to leave it
  * out (a new row's column the database has a default for: it gives it). */
-export function fromFormValue(field: Field, value: FormValue, creating = false): unknown {
+export function fromFormValue(field: Field, value: FormValue, creating = false, picked = false): unknown {
+  if (picked) return !emptyValue(value) ? fromText(field, String(value)) : field.nullable && !(creating && field.defaulted) ? null : undefined;
   if (field.kind === "boolean") return value;
   if (emptyValue(value) && creating && field.defaulted) return undefined;
   if (field.kind === "list") {
     const items = Array.isArray(value) ? value : [];
     if (items.length === 0 && field.nullable) return null;
-    return items.map((item) => (item === "" && field.items !== "text" ? null : numeric(field.items) ? Number(item.trim().replace(/[,\s]/g, "")) : item));
+    return items.map((item) => (item === "" && field.items !== "text" ? null : numeric(field.items) ? fromNumber(field, item) : item));
   }
   if (emptyValue(value)) return field.nullable ? null : numeric(field.kind) || field.kind === "enum" ? undefined : "";
   const text = String(value);
   switch (field.kind) {
     case "integer":
     case "decimal":
-    case "money": return Number(text.trim().replace(/[,\s]/g, ""));
+    case "money": return fromNumber(field, text);
     case "datetime": {
       const full = text.length === 16 ? text + ":00" : text;
       // with a time zone: the instant, in UTC
@@ -123,7 +146,8 @@ function checkItem(field: Field, item: string): string | undefined {
 
 /** What's wrong with a field's value (undefined: nothing). A new row may leave out what the database has a default
  * for. */
-export function checkField(field: Field, value: FormValue, creating = false): string | undefined {
+export function checkField(field: Field, value: FormValue, creating = false, picked = false): string | undefined {
+  if (picked) return emptyValue(value) && !field.nullable && !(creating && field.defaulted) ? "Required." : undefined;
   if (field.kind === "boolean") return !field.nullable && !(creating && field.defaulted) && value === null ? "Choose yes or no." : undefined;
   if (field.kind === "list") {
     const items = Array.isArray(value) ? value : [];
@@ -147,23 +171,22 @@ export function checkField(field: Field, value: FormValue, creating = false): st
     case "enum": return field.options && !field.options.includes(text) ? "Choose one of its values." : undefined;
     case "set": return field.options && text.split(",").some((item) => !field.options!.includes(item)) ? "Choose from its values." : undefined;
     case "integer": {
-      const clean = text.trim().replace(/[,\s]/g, "");
-      if (!/^[-+]?\d+$/.test(clean)) return "Enter a whole number.";
-      const number = Number(clean);
-      if ((field.min !== undefined && number < field.min) || (field.max !== undefined && number > field.max))
-        return `Enter a number from ${formatInteger(field.min ?? Number.MIN_SAFE_INTEGER)} to ${formatInteger(field.max ?? Number.MAX_SAFE_INTEGER)}.`;
-      return undefined;
+      if (!/^[-+]?\d+$/.test(text.trim().replace(/[,\s]/g, ""))) return "Enter a whole number.";
+      return within(plain(text), field.min, field.max) ? undefined : `Enter a number from ${formatInteger(field.min ?? "")} to ${formatInteger(field.max ?? "")}.`;
     }
     case "decimal":
     case "money": {
       const clean = text.trim().replace(/[,\s]/g, "");
-      if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(clean)) return field.kind === "money" ? "Enter an amount, like 12.50." : "Enter a number.";
-      const decimals = clean.includes(".") ? clean.split(".")[1].length : 0;
+      // (a float's 1e+21 too)
+      if (!(field.scale === undefined && !field.exact ? /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i : /^[-+]?(\d+\.?\d*|\.\d+)$/).test(clean)) return field.kind === "money" ? "Enter an amount, like 12.50." : "Enter a number.";
+      const [whole, fraction = ""] = plain(text).replace("-", "").split(".");
+      const decimals = fraction.length;
       if (field.scale !== undefined && decimals > field.scale)
         return field.scale === 0 ? "No decimal places." : `At most ${field.scale} decimal place${field.scale === 1 ? "" : "s"}.`;
       if (field.precision !== undefined && field.scale !== undefined) {
-        const limit = 10 ** (field.precision - field.scale);
-        if (Math.abs(Number(clean)) >= limit)
+        const digits = field.precision - field.scale;
+        const limit = "1" + "0".repeat(digits);
+        if (whole.replace(/^0+/, "").length > digits)
           return `Must be less than ${field.kind === "money" ? formatMoney(limit) : formatDecimal(limit)}.`;
       }
       return undefined;
@@ -212,9 +235,10 @@ export function buildRequest(table: Table, values: Record<string, FormValue>, fr
       if (!field.nullable) request[field.name] = from.row[field.name];
       continue;
     }
-    const problem = checkField(field, values[field.name] ?? null, !editing);
+    const picked = pickedFrom(table, field) !== undefined;
+    const problem = checkField(field, values[field.name] ?? null, !editing, picked);
     if (problem) errors[field.name] = problem;
-    const value = fromFormValue(field, values[field.name] ?? null, !editing && !field.nullable);
+    const value = fromFormValue(field, values[field.name] ?? null, !editing && !field.nullable, picked);
     if (value !== undefined) request[field.name] = value;
   }
   const schema: z.ZodType | undefined = editing ? table.update : table.create;

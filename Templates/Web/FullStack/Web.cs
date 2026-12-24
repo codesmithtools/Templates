@@ -35,11 +35,18 @@ public static class Web
     public static string Route(TableSchema table) =>
         "/api/" + Regex.Replace(Names.Set(table), "(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z])(?=[a-z])", "-$1$2").ToLowerInvariant();
 
-    /// <summary>The columns a row is found by: its primary key's (none without one).</summary>
+    /// <summary>The columns a row is found by: its primary key's, in the key's order (none without one, nor with one an
+    /// address can't have: Unaddressable).</summary>
     public static List<ColumnSchema> Key(TableSchema table) =>
-        table.HasPrimaryKey
-            ? table.PrimaryKey.MemberColumns.Cast<MemberColumnSchema>().Select(c => table.Columns[c.Name]).ToList()
-            : new List<ColumnSchema>();
+        table.HasPrimaryKey && Unaddressable(table) == null ? KeyColumns(table) : new List<ColumnSchema>();
+
+    private static List<ColumnSchema> KeyColumns(TableSchema table) => Names.KeyColumns(table).Select(c => table.Columns[c.Name]).ToList();
+
+    /// <summary>The first column of a table's key that a row's address can't have, so its rows are only listed: a list
+    /// (PostgreSQL's int[]), or one of a type EF Core can't have in a key (Names.Unkeyable) or the API doesn't know (inet, a
+    /// range); null where there's none.</summary>
+    public static ColumnSchema Unaddressable(TableSchema table) =>
+        table.HasPrimaryKey ? Names.Unkeyable(table) ?? KeyColumns(table).FirstOrDefault(c => IsArray(c) || Unknown(c)) : null;
 
     /// <summary>A key column's parameter, in C# and TypeScript: its property in camel case (OrderId: orderId), with
     /// Value after it where it's a keyword or a name the code around it has (class: classValue, db: dbValue), and a
@@ -187,11 +194,14 @@ public static class Web
     /// <summary>The tables the app has: all but those left out.</summary>
     public static List<TableSchema> Tables(DatabaseSchema database, string exclude) => Names.Tables(database, exclude);
 
-    /// <summary>Whether a foreign key is a relationship of the app's: both its tables are in it, with keys.</summary>
-    public static bool Related(TableKeySchema key, string exclude) => Names.Related(key, exclude);
+    /// <summary>Whether a foreign key is between two of the app's tables, with keys (one EF Core can't map too: Names.Unrelated).</summary>
+    public static bool Related(TableKeySchema key, string exclude) =>
+        Names.HasKey(key.ForeignKeyTable) && Names.HasKey(key.PrimaryKeyTable) && !Excluded(key.ForeignKeyTable, exclude) && !Excluded(key.PrimaryKeyTable, exclude);
 
     /// <summary>The app's tables' foreign keys that refer to a table.</summary>
-    public static List<TableKeySchema> ReferencesTo(TableSchema table, string exclude) => Names.ReferencesTo(table, exclude).ToList();
+    public static List<TableKeySchema> ReferencesTo(TableSchema table, string exclude) =>
+        Names.ReferencesTo(table, exclude).Concat(table.Database.Tables.Cast<TableSchema>().SelectMany(t => t.ForeignKeys.Cast<TableKeySchema>())
+            .Where(k => k.PrimaryKeyTable.FullName == table.FullName && Related(k, exclude) && !Names.Related(k, exclude))).ToList();
 
     /// <summary>The response's factory from an entity: From (FromEntity where a column is named From).</summary>
     public static string From(TableSchema table) => Own(table, "From", "FromEntity");
@@ -202,26 +212,40 @@ public static class Web
     /// <summary>What applies the changes to an entity: ApplyTo (ApplyToEntity where a column is named ApplyTo).</summary>
     public static string ApplyTo(TableSchema table) => Own(table, "ApplyTo", "ApplyToEntity");
 
-    /// <summary>The key's route template: "{orderId}/{lineNum}". A last column of text takes the rest of the path
-    /// ({**key}), so a key with a / in it (a b/c) can be read: the client sends its / as it is.</summary>
-    public static string KeyRoute(TableSchema table) => string.Join("/", Key(table).Select(c => "{" + (CatchAll(c) ? "**" : "") + Parameter(c) + "}"));
+    /// <summary>The key's route template: "{orderId}/{lineNum}". Text is encoded in an address, its / too (a%2Fb): the
+    /// API reads it from the address as it was sent (Requests.cst).</summary>
+    public static string KeyRoute(TableSchema table) => string.Join("/", Key(table).Select(c => "{" + Parameter(c) + "}"));
 
-    /// <summary>Whether a key's column is its route's catch-all: the last, and text.</summary>
-    public static bool CatchAll(ColumnSchema column)
-    {
-        var key = Key(column.Table);
-        return key.Count > 0 && key[key.Count - 1] == column && Names.Type(column).TrimEnd('?') == "string";
-    }
+    /// <summary>The C# type of a key's or a filter's parameter: the column's, but for bytes and bit strings the API's own
+    /// type that reads their text (ASP.NET Core takes an array from the body, and a bit string's text for a number).</summary>
+    public static string ParameterType(ColumnSchema column) =>
+        IsBytes(column) ? Own(column.Table.Database, "KeyBytes") : BitString(column) != null ? Own(column.Table.Database, "KeyBits") : Names.Type(column).TrimEnd('?');
 
-    /// <summary>A key's column in a row's address, in C# (the Location of a new row): text escaped, a catch-all's /
-    /// kept.</summary>
-    public static string Location(ColumnSchema column, string value) =>
-        Names.Type(column).TrimEnd('?') != "string" ? "{" + value + "}"
-            : "{Uri.EscapeDataString(" + value + ")" + (CatchAll(column) ? ".Replace(\"%2F\", \"/\")" : "") + "}";
+    /// <summary>The entity's value of a key's parameter (hash: hash.Bytes).</summary>
+    public static string ParameterValue(ColumnSchema column) =>
+        Parameter(column) + (IsBytes(column) ? ".Bytes" : BitString(column) != null ? ".Number" : "");
 
-    /// <summary>A key's column in a row's address, in TypeScript: encoded, a catch-all's / kept.</summary>
+    /// <summary>The entity's values of a filter's parameter.</summary>
+    public static string FilterValues(ColumnSchema column) =>
+        IsBytes(column) ? ParameterType(column) + ".BytesOf(" + Filter(column) + ")" : BitString(column) != null ? ParameterType(column) + ".NumbersOf(" + Filter(column) + ")"
+            // an enum of PostgreSQL's: a parameter each, which has its type (a list's would be text)
+            : Names.StoreTypeString(column) ? "EF.MultipleParameters(" + Filter(column) + ")" : Filter(column);
+
+    private static bool IsBytes(ColumnSchema column) => Names.Type(column).TrimEnd('?') == "byte[]";
+
+    /// <summary>A key's column in a row's address, in C# (the Location of a new row): as JSON has it, whatever the server's
+    /// culture, and encoded.</summary>
+    public static string Location(ColumnSchema column, string value, string api) =>
+        Names.Type(column).TrimEnd('?') switch
+        {
+            "Guid" => "{" + value + "}",
+            "string" => "{Uri.EscapeDataString(" + value + ")}",
+            _ => "{" + api + ".Address(" + FromEntity(column, value, api) + ")}",
+        };
+
+    /// <summary>A key's column in a row's address, in TypeScript: encoded (bytes as base64url).</summary>
     public static string EncodeTs(ColumnSchema column) =>
-        "${encodeURIComponent(" + Parameter(column) + ")" + (CatchAll(column) ? ".replace(/%2F/gi, \"/\")" : "") + "}";
+        IsBytes(column) ? "${" + Parameter(column) + ".replace(/\\+/g, \"-\").replace(/\\//g, \"_\").replace(/=+$/, \"\")}" : "${encodeURIComponent(" + Parameter(column) + ")}";
 
     /// <summary>A column's JSON name, as ASP.NET Core writes it (System.Text.Json's camel case: AccountID is accountID).</summary>
     public static string Json(ColumnSchema column) => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(Names.Property(column));
@@ -274,6 +298,9 @@ public static class Web
             Check("MaxLength", column.Size.ToString(Invariant), label + " takes at most " + Count(column.Size, "character") + ".");
         else if (type == "byte[]" && column.Size > 0 && column.Size < 1_000_000 && Native(column) is "binary" or "varbinary" or "raw")
             Check("MaxLength", column.Size.ToString(Invariant), label + " takes at most " + Count(column.Size, "byte") + ".");
+        // a key the database would fill up with zeros: the row's address wouldn't find it
+        if (type == "byte[]" && column.IsPrimaryKeyMember && column.Size > 0 && Native(column) == "binary")
+            Check("MinLength", column.Size.ToString(Invariant), label + " takes " + Count(column.Size, "byte") + ".");
         var limits = Limits(column);
         if (limits.Min != null)
             Check("Range", "typeof(" + type + "), \"" + limits.Min + "\", \"" + limits.Max + "\", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true",
@@ -392,6 +419,16 @@ public static class Web
     /// <summary>A MySQL SET: its value is some of its values, separated by commas.</summary>
     public static bool IsSet(ColumnSchema column) => Native(column) == "set" && EnumValues(column) != null;
 
+    /// <summary>Whether a number is text in JSON ("9007199254740993"): one JavaScript's numbers would round, a bigint or
+    /// a decimal of more than 15 digits (or of any number of them), or a list of them. The API reads both.</summary>
+    public static bool AsText(ColumnSchema column) =>
+        BitString(column) == null && (IsArray(column) ? Element(column) : Names.Type(column).TrimEnd('?')) switch
+        {
+            "long" or "ulong" => true,
+            "decimal" => column.Precision is < 1 or > 15,
+            _ => false,
+        };
+
     /// <summary>A record's property's type: the column's, but text for a bit string.</summary>
     public static string ApiType(ColumnSchema column) => BitString(column) != null ? (column.AllowDBNull ? "string?" : "string") : Names.Type(column);
 
@@ -447,6 +484,24 @@ public static class Web
     /// [Required] has checked it).</summary>
     public static string Given(ColumnSchema column, string property, string api) =>
         EntityValue(column, property + (column.AllowDBNull || BitString(column) != null ? "" : IsValueType(column) ? "!.Value" : "!"), api);
+
+    /// <summary>What's said of a null a request can't have (C#'s literal): a new row's column whose default is an
+    /// expression, which leaving it out gives; or one that only stays as it is.</summary>
+    public static string NullRefused(ColumnSchema column, string label, bool create) =>
+        CsText(!create ? "Leave " + label + " out, or send it as it is. It can't be null."
+            : "Leave " + label + " out to use the database default, or send " + A(column) + ". " + (column.AllowDBNull ? "To clear it, send null in an update." : "It can't be null."));
+
+    // What a column takes, in a sentence.
+    private static string A(ColumnSchema column) => BitString(column) != null ? "0s and 1s" : IsArray(column) ? "a list" : Names.Type(column).TrimEnd('?') switch
+    {
+        "string" => "text",
+        "bool" => "true or false",
+        "DateTime" or "DateTimeOffset" => "a date and time",
+        "DateOnly" => "a date",
+        "TimeOnly" or "TimeSpan" => "a time",
+        "Guid" => "a GUID",
+        string type => Number(type) ? "a number" : "a value",
+    };
 
     // Leave expressions to the database. EF cannot distinguish an explicit null from an omitted expression
     // on insert, so reject that request instead of silently storing a different value.
@@ -515,7 +570,7 @@ public static class Web
     /// own, a foreign key's, or one another table's foreign key refers to. A child's rows are found by them, and the rows
     /// a page refers to.</summary>
     public static List<ColumnSchema> Filters(TableSchema table) =>
-        Names.Columns(table).Where(c => (c.IsPrimaryKeyMember || c.IsForeignKeyMember || Referred(c)) && Sortable(c)).ToList();
+        Names.Columns(table).Where(c => (c.IsPrimaryKeyMember || c.IsForeignKeyMember || Referred(c)) && (Sortable(c) || IsBytes(c))).ToList();
 
     // whether another table's foreign key refers to a column
     private static bool Referred(ColumnSchema column) =>
@@ -529,7 +584,7 @@ public static class Web
     public static string Filter(ColumnSchema column) => ParameterNames(column.Table).Filters[column];
 
     /// <summary>Whether a column's C# type is a value type (int, not string): a nullable one is read with .Value.</summary>
-    public static bool IsValueType(ColumnSchema column) => !IsArray(column) && Names.Type(column).TrimEnd('?') is not ("string" or "byte[]" or "object");
+    public static bool IsValueType(ColumnSchema column) => !IsArray(column) && Names.ClrType(column).IsValueType;
 
     /// <summary>What escapes the search's text for LIKE (its wildcards, and SQL Server's [), with ! as the escape: a
     /// character that's plain in every dialect's string literals (MySQL's provider wrote \ as ESCAPE '\', which MySQL
@@ -571,13 +626,15 @@ public static class Web
             schema = request ? "z.string().regex(/" + BitPattern(column) + "/)" : "z.string()";
         else if (IsArray(column))
             // an array's text may hold nulls (PostgreSQL's arrays do; a number's can't, as Npgsql reads them)
-            schema = "z.array(" + (values != null ? ZodEnum(values) : ZodOf(Element(column))) + (ZodOf(Element(column)) == "z.string()" ? ".nullable()" : "") + ")";
+            schema = "z.array(" + (AsText(column) ? ZodNumberText(Element(column), request) : (values != null ? ZodEnum(values) : ZodOf(Element(column))) + (ZodOf(Element(column)) == "z.string()" ? ".nullable()" : "")) + ")";
         else if (values != null && IsSet(column))
             schema = request
                 ? "z.string().refine((value) => value === \"\" || value.split(\",\").every((item) => " + TsArray(values) + ".includes(item)))"
                 : "z.string()";
         else if (values != null)
             schema = ZodEnum(values);
+        else if (AsText(column))
+            schema = ZodNumberText(Names.Type(column).TrimEnd('?'), request);
         else
             schema = ZodOf(Names.Type(column).TrimEnd('?'));
         if (request && Limited(column))
@@ -599,6 +656,10 @@ public static class Web
         "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" or "float" or "double" or "decimal" => "z.number()",
         _ => "z.string()", // text, dates and times (ISO 8601), Guids, bytes (base64)
     };
+
+    // A number that's text in JSON: what's sent is checked to be one.
+    private static string ZodNumberText(string type, bool request) =>
+        !request ? "z.string()" : type == "decimal" ? "z.string().regex(/^-?\\d+(\\.\\d+)?$/, \"Enter a number.\")" : "z.string().regex(/^-?\\d+$/, \"Enter a whole number.\")";
 
     // z.enum(["a", "b"]); an enum without values (PostgreSQL allows one) takes none
     private static string ZodEnum(List<string> values) => values.Count == 0 ? "z.never()" : "z.enum(" + TsArray(values) + ")";

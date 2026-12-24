@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Value } from "./cells.tsx";
 import { appName, fieldNamed, resolve } from "./config.ts";
 import { invalidateTable, setQueryData, useQuery, useReferences } from "./data.ts";
-import { formatCount, formatInteger, isNumeric, keyOf, keyText, rowLabel, rowPath } from "./format.ts";
+import { formatCount, formatInteger, fromText, isNumeric, keyOf, keyText, rowLabel, rowPath } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { confirm, toast } from "./overlays.tsx";
 import { navigate, useLocation, withSearch } from "./router.tsx";
@@ -88,7 +88,7 @@ export function ListPage(props: PageProps & { table: Table }) {
   }, [query.error]);
 
   // the filters' rows, by name: "Product: Pelican"
-  const filterRow = useMemo(() => Object.fromEntries(filtering.map((field) => [field.name, castFilter(field, location.search.get(field.filter!) ?? "")])), [location.href]);
+  const filterRow = useMemo(() => Object.fromEntries(filtering.map((field) => [field.name, fromText(field, location.search.get(field.filter!) ?? "")])), [location.href]);
   const filterReferences = useReferences(table, filtering.length ? [filterRow] : []);
 
   // the search box: the address follows it a moment after typing stops
@@ -277,13 +277,4 @@ export function ListPage(props: PageProps & { table: Table }) {
       </div>
     </div>
   );
-}
-
-// a filter's value from the address, as the field's type has it
-function castFilter(field: Field, value: string): unknown {
-  if (isNumeric(field)) {
-    const number = Number(value);
-    return Number.isNaN(number) ? value : number;
-  }
-  return value;
 }

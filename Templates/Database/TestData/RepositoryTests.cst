@@ -18,7 +18,9 @@
     var key = Names.Key(Table);
     ColumnSchema newKey = Names.GeneratedKey(Table);
     string keyOf = string.Join(", ", key.Select(c => row + "." + Names.Property(c)));
-    string matches = string.Join(" && ", key.Select(c => "r." + Names.Property(c) + " == " + row + "." + Names.Property(c)));
+    string matches = string.Join(" && ", key.Select(c => c.GetClrType(TypeMapping.Modern) == typeof(byte[])
+        ? "r." + Names.Property(c) + ".AsSpan().SequenceEqual(" + row + "." + Names.Property(c) + ")" // an array's == is whether it's the same one
+        : "r." + Names.Property(c) + " == " + row + "." + Names.Property(c)));
     // what an update keeps: the key, and the foreign keys (their rows are there)
     var kept = key.Concat(Fakes.Parents(Table).SelectMany(p => p.Columns.Select(c => c.Column)).Where(Names.Written))
         .Select(Names.Property).Distinct().ToList();

@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Combobox } from "./Combobox.tsx";
 import { customize, tableNamed } from "./config.ts";
+import { now } from "./form.ts";
 import { describeField, formatInteger } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import type { Field, FormValue, InputProps, Table } from "./types.ts";
@@ -159,20 +160,12 @@ export function FieldInput(props: InputProps & { creating?: boolean; describedBy
             aria-describedby={describedBy}
           />
           {(field.kind === "date" || field.kind === "datetime" || field.kind === "time") && !disabled && (
-            <button type="button" className="input__action" onClick={() => onChange(nowValue(field.kind))}>Now</button>
+            <button type="button" className="input__action" onClick={() => onChange(now(field, true))}>Now</button>
           )}
         </div>
       );
     }
   }
-}
-
-const pad = (n: number) => String(n).padStart(2, "0");
-function nowValue(kind: Field["kind"]): string {
-  const now = new Date();
-  const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  return kind === "date" ? day : kind === "time" ? `${time}:${pad(now.getSeconds())}` : `${day}T${time}`;
 }
 
 let symbol: string | undefined;

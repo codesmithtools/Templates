@@ -138,7 +138,7 @@ private string TryLiteral(object value)
 		case decimal _:
 			return Convert.ToString(value, CultureInfo.InvariantCulture);
 		case string _: case char _: case Guid _:
-			return "N'" + PrepareValue(Convert.ToString(value, CultureInfo.InvariantCulture)) + "'";
+			return Text(Convert.ToString(value, CultureInfo.InvariantCulture));
 		default:
 			return null;
 	}
@@ -150,9 +150,38 @@ private static string Fraction(long ticks)
 	return ticks % TimeSpan.TicksPerMillisecond == 0 ? ".fff" : ".fffffff";
 }
 
-public string PrepareValue(string value)
+// What can't stand in a literal as it is: a line's end (a tool that runs the script may change it, or take a line GO for
+// the batch's end), and $(, sqlcmd's variable.
+private static readonly (string Text, string Name, string Sql)[] Escapes =
 {
-	return value.Replace("'", "''").Replace("\r\n", "' + CHAR(13) + CHAR(10) + N'").Replace("\n", "' + CHAR(10) + N'");
+	("\r", "CR", "CHAR(13)"), ("\n", "LF", "CHAR(10)"), ("$(", "VAR", "N'$' + N'('"),
+};
+
+// A text as T-SQL. Pieces that are added up are cut at 4000 characters, and SQL Server can't add up thousands: a long text
+// is one nvarchar(max), with {LF} (or whatever isn't in it) for a line's end until the script puts that back.
+private static string Text(string value)
+{
+	if (value.Length <= 4000 && value.Count(c => c == '\n' || c == '\r') <= 250 || !Escapes.Any(e => value.Contains(e.Text)))
+		return "N'" + PrepareValue(value) + "'";
+	string text = value.Replace("'", "''");
+	var used = new System.Collections.Generic.List<(string Token, string Sql)>();
+	foreach (var escape in Escapes.Where(e => value.Contains(e.Text)))
+	{
+		string token = "{" + escape.Name + "}";
+		for (int i = 2; value.Contains(token); i++)
+			token = "{" + escape.Name + i + "}";
+		text = text.Replace(escape.Text, token);
+		used.Add((token, escape.Sql));
+	}
+	string sql = "CAST(N'" + text + "' AS nvarchar(max)) COLLATE Latin1_General_BIN2";
+	foreach (var (token, character) in used)
+		sql = "REPLACE(" + sql + ", N'" + token + "', " + character + ")";
+	return sql + " COLLATE DATABASE_DEFAULT";
+}
+
+public static string PrepareValue(string value)
+{
+	return value.Replace("'", "''").Replace("$(", "$' + N'(").Replace("\r\n", "' + CHAR(13) + CHAR(10) + N'").Replace("\n", "' + CHAR(10) + N'").Replace("\r", "' + CHAR(13) + N'");
 }
 
 // The script's file when a project names none: the table's, in OutputDirectory (Generated/Category.sql).

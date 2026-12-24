@@ -9,7 +9,8 @@
            aria-label="@AriaLabel" aria-invalid="@(Invalid ? "true" : null)" aria-describedby="@AriaDescribedBy"
            value="@(_open ? _query : SelectedName)" placeholder="@(Items is null ? "Loading…" : Placeholder)" readonly="@ReadOnly"
            @oninput="OnInput" @onkeydown="OnKeyDown" @onclick="Open" @onblur="Close" />
-    @if (!_open && Value is not null && SelectedName != KeyText(Value))
+    @* a short key beside its name: a GUID would cover it *@
+    @if (!_open && Value is not null && SelectedName != KeyText(Value) && KeyText(Value).Length <= 12)
     {
         <span class="code">@KeyText(Value)</span>
     }

@@ -100,8 +100,8 @@ at. It's split at the words the schema knows (its tables' names, its other names
   (minimal APIs' validation: a 400 that names each field that's wrong and says what it takes), and its endpoints at
   `/api/<table>`. The list is paged and sorted (`?sort=name&desc=true`). It searches text columns (`?search=bird`) and
   filters by a key's columns (`/api/items?productId=FI-01`), and it answers with the page's rows and how many there
-  are in all. A row is read, updated or deleted by its key (`/api/line-items/{orderId}/{lineNum}`); a key's last
-  column of text takes the rest of the path, so a key with a `/` works (`/api/settings/a%20b/c`). A new row may leave
+  are in all. A row is read, updated or deleted by its key (`/api/line-items/{orderId}/{lineNum}`); a composite
+  key's columns are in the key's order, and a `/` in a key's text is escaped (`/api/settings/a%20b%2Fc`). A new row may leave
   out a column that has a default. For a nullable column with a literal default, sending `null` stores null.
   For a database expression such as `now()`, leave the field out to get the default. An explicit `null` on create
   returns 400 because EF Core would replace it with the expression. An update can clear the field.
@@ -217,8 +217,11 @@ What the app does with what a schema has. `cs generate` warns of each of these i
 | A `timestamptz` (MySQL's `TIMESTAMP`, SQL Server's `datetimeoffset`) | Sent in UTC (or with its offset); the form shows and sends it in the browser's time. |
 | A column without a .NET type (PostgreSQL's `point`, SQL Server's `geography`) | Leaves it out of the entity, the API and the UI. |
 | A column of a type the API and the UI don't know (PostgreSQL's `inet`, a range) | Takes it as text: check it reads and saves. |
-| A key with a `/` in it | Works where it's the key's last column of text (`{**key}`); not in a key's other columns. |
-| A number past JavaScript's 15 or so digits (a `bigint` key past 2^53, a `decimal(38,10)`) | Loses digits in the browser: the UI can't open that row by its key, and shouldn't edit one that has such a value. The API itself is exact. |
+| A key of dates, times, GUIDs, bytes, bits or text | Works: get, update, delete, filters and links. Bytes are base64 in JSON and base64url in an address, and text with a `/`, `?`, `#` or `%` is escaped (the client does it). An address can't have text that's empty, `.` or `..`. |
+| A composite key | Its addresses have its columns in the key's order, which may not be the table's. |
+| A key EF Core can't have, or an address can't (`hierarchyid`, `inet`, `varbit`, an array) | Lists the rows, read-only. |
+| A foreign key to a unique key that can be null | The column is there, but not the relationship, which EF Core can't map: no lookup. |
+| A `bigint`, or a `decimal`, `numeric` or `money` of more than 15 digits | Text in JSON (`"9007199254740993"`), as a JavaScript number would lose digits; the API reads a number too. Smaller ones are numbers. On SQLite, `INTEGER` is a `bigint`, and `DECIMAL` is stored as a floating-point number: SQLite itself keeps about 15 digits of one. |
 
 If you commit what's generated, `cs check FullStack.csp` in CI exits with code 3 when it's out of date (a changed
 template, or a schema that moved on): see

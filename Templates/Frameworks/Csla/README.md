@@ -209,8 +209,11 @@ each table became.
 
 | In your schema | In the app |
 | --- | --- |
-| Composite keys, keys the database numbers, keys the app sets, a rowversion | Supported. |
-| MySQL's unsigned keys (`BIGINT UNSIGNED`), `DateOnly` and other keys a route has no type for | Supported: the page parses the address, and another address is a row that isn't there. |
+| Composite keys, keys the database numbers, keys the app sets, a rowversion | Supported. A composite key's columns are in the key's order, in fetches and addresses. |
+| Keys of dates, times, GUIDs, bytes, unsigned numbers (MySQL's `BIGINT UNSIGNED`) | Supported: the page parses the address, and another address is a row that isn't there. Bytes are base64 on the form and base64url in an address; a new object starts with a new GUID. |
+| A key EF Core can't have, or an address can't (`hierarchyid`, `inet`, `varbit`, an array) | Left out: no objects or pages (its EF Core entity is there). Generating warns. |
+| A foreign key to a unique key that can be null | The column is there, but not the relationship, which EF Core can't map. Generating warns. |
+| A foreign key that can't be null, of numbers, dates or GUIDs (`CustomerId`) | An editable object's property may be null (`int?`) until it's chosen, and is required: a new order has no customer yet, not customer 0. |
 | A junction table (`GroupMember`), a table whose rows go with another's (`ON DELETE CASCADE`) | A child of the table its key starts with, or whose deletes cascade to it. |
 | A SQL Server temporal table | Supported: its period is the database's, and its history table is left out. A project written before the table was temporal needs SQL Server's EF Core package: generating says how. |
 | A table with triggers | Supported (`HasTrigger`). |
@@ -223,8 +226,9 @@ each table became.
 | A table with no primary key | Left out: no objects or pages (its EF Core entity is there). Generating warns. |
 | A view | Left out: no objects or pages. Generating warns. |
 | A table named like a type the code makes for another (`ProductInfo`, `ProductConfiguration`) | The type that's made gives way (`ProductReadOnlyInfo`). Generating warns. |
+| A table named `Site` | Supported: the app's own `Site` (its name and pages) is `AppSite`. |
 | A table named like a type of the web app's shell (`Issue`, `Problem`, `Lookup`) | Its pages don't build: rename the shell's type (it's yours), or exclude the table. |
-| Bytes, a `uuid`, a column with no .NET type (`geography`) | Not on the forms (a save keeps the value); the last has no property. Generating warns. |
+| Bytes and a `uuid` that aren't in a key, a column with no .NET type (`geography`) | Not on the forms (a save keeps the value); the last has no property. Generating warns. |
 | Two foreign keys of a table with the same types | One fetch by them (the data portal tells fetches apart by type). Generating warns. |
 
 The generated code builds from SQLite, SQL Server, PostgreSQL and MySQL; the tests build it from each one's PetShop.

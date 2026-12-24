@@ -249,20 +249,52 @@ public static class Names
     /// <summary>"required " for a column a new row must set: one that can't be null and has no default of .NET's
     /// (a string; a number is 0 until set).</summary>
     public static string Required(ColumnSchema column) =>
-        !column.AllowDBNull && !Type(column).EndsWith("?") && !ClrType(column).IsValueType && DefaultValue(column) == null ? "required " : "";
+        GivenByTheApplication(column) && DefaultValue(column) == null ? "required " : "";
 
-    /// <summary>A table's primary key columns, in the table's column order: a provider may give them in another (the
-    /// PostgreSQL providers give them by name), and a composite foreign key's columns have to match the key's order.</summary>
-    public static IEnumerable<MemberColumnSchema> KeyColumns(TableSchema table) =>
-        table.PrimaryKey.MemberColumns.Cast<MemberColumnSchema>().OrderBy(c => table.Columns.IndexOf(table.Columns[c.Name])).ToList();
+    // A column that can't be null, whose type has no default of .NET's
+    private static bool NeedsAValue(ColumnSchema column) => !column.AllowDBNull && !Type(column).EndsWith("?") && !ClrType(column).IsValueType;
+
+    // and that isn't the database's to write (a rowversion, a computed column)
+    private static bool GivenByTheApplication(ColumnSchema column) => NeedsAValue(column) && !IsRowVersion(column) && !IsComputed(column);
+
+    /// <summary>A table's primary key columns, in the key's order (PRIMARY KEY (PostId, TagId): PostId, then TagId, whatever
+    /// the order of the table's columns): the order Find takes their values in.</summary>
+    public static IEnumerable<MemberColumnSchema> KeyColumns(TableSchema table) => table.PrimaryKey.MemberColumns.Cast<MemberColumnSchema>();
 
     /// <summary>Whether a key refers to its table's primary key (else HasPrincipalKey names the columns it refers to).</summary>
     public static bool RefersToPrimaryKey(TableKeySchema key) =>
-        key.PrimaryKeyTable.HasPrimaryKey &&
-        key.PrimaryKeyMemberColumns.Select(c => c.Name).SequenceEqual(KeyColumns(key.PrimaryKeyTable).Select(c => c.Name));
+        HasKey(key.PrimaryKeyTable) && key.PrimaryKeyMemberColumns.Count == key.PrimaryKeyTable.PrimaryKey.MemberColumns.Count &&
+        KeyColumns(key.PrimaryKeyTable).All(c => key.PrimaryKeyMemberColumns.Any(p => p.Name == c.Name));
 
-    /// <summary>Whether a foreign key is a relationship in the model: EF Core needs a key on both of its tables.</summary>
-    public static bool Related(TableKeySchema key) => key.ForeignKeyTable.HasPrimaryKey && key.PrimaryKeyTable.HasPrimaryKey;
+    /// <summary>A foreign key's columns, on its table, in the order of the columns they refer to: the primary key's where it
+    /// refers to it (a foreign key may name them in another), else the foreign key's own.</summary>
+    public static IEnumerable<MemberColumnSchema> ForeignKeyColumns(TableKeySchema key)
+    {
+        var columns = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().ToList();
+        if (!RefersToPrimaryKey(key))
+            return columns;
+        var referred = key.PrimaryKeyMemberColumns.Select(c => c.Name).ToList();
+        return KeyColumns(key.PrimaryKeyTable).Select(c => columns[referred.IndexOf(c.Name)]).ToList();
+    }
+
+    /// <summary>Whether a foreign key is a relationship in the model: EF Core needs a key on both of its tables, and one it
+    /// refers to can't be null (a unique key's columns that may be null are columns, and their index, without a
+    /// relationship: see Unrelated).</summary>
+    public static bool Related(TableKeySchema key) =>
+        HasKey(key.ForeignKeyTable) && HasKey(key.PrimaryKeyTable) && (RefersToPrimaryKey(key) || Nullable(key) == null);
+
+    // The first column a foreign key refers to that may be null, or null
+    private static ColumnSchema Nullable(TableKeySchema key) =>
+        key.PrimaryKeyMemberColumns.Cast<MemberColumnSchema>().Select(c => key.PrimaryKeyTable.Columns[c.Name]).FirstOrDefault(c => c.AllowDBNull);
+
+    /// <summary>The foreign keys EF Core can't have as relationships, as the unique key they refer to may be null: a warning
+    /// each, for the masters.</summary>
+    public static List<string> Unrelated(DatabaseSchema database, string exclude) =>
+        Tables(database, exclude).SelectMany(t => t.ForeignKeys.Cast<TableKeySchema>())
+            .Where(k => !Excluded(k.PrimaryKeyTable, exclude) && HasKey(k.ForeignKeyTable) && HasKey(k.PrimaryKeyTable) && !Related(k))
+            .Select(k => k.ForeignKeyTable.FullName + "." + string.Join(" and ", k.ForeignKeyMemberColumns.Select(c => c.Name)) + (k.ForeignKeyMemberColumns.Count == 1 ? " references" : " reference") +
+                " nullable " + k.PrimaryKeyTable.FullName + "." + Nullable(k).Name + ". " + (k.ForeignKeyMemberColumns.Count == 1 ? "The column is" : "The columns are") +
+                " included, but EF Core can't map this relationship.").ToList();
 
     /// <summary>Whether a foreign key is a relationship in the model, with tables excluded: neither of its tables is.</summary>
     public static bool Related(TableKeySchema key, string exclude) =>
@@ -464,8 +496,19 @@ public static class Names
         return names.Count == 1 ? names[0] : "new { " + string.Join(", ", names) + " }";
     }
 
-    /// <summary>The key a table's rows are identified by (none: the entity has no key).</summary>
-    public static bool HasKey(TableSchema table) => table.HasPrimaryKey;
+    /// <summary>Whether a table's entity has a key: its primary key, but for one EF Core can't have (Unkeyable).</summary>
+    public static bool HasKey(TableSchema table) => table.HasPrimaryKey && Unkeyable(table) == null;
+
+    /// <summary>The column of a table's primary key that EF Core can't have in a key, so its entity has none (and is only
+    /// read): one without a .NET type (SQL Server's hierarchyid), or whose type has no order (PostgreSQL's bit(8), inet);
+    /// null where there's none.</summary>
+    public static ColumnSchema Unkeyable(TableSchema table) =>
+        !table.HasPrimaryKey ? null : KeyColumns(table).Select(c => table.Columns[c.Name])
+            .FirstOrDefault(c => !Mapped(c) || !Ordered(c.GetClrType(TypeMapping.Modern)));
+
+    private static bool Ordered(Type type) =>
+        typeof(IComparable).IsAssignableFrom(type) || typeof(System.Collections.IStructuralComparable).IsAssignableFrom(type) ||
+        type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IComparable<>));
 
     /// <summary>A single integer key the database doesn't number itself, nor has a default for (a sequence's next value):
     /// EF Core would otherwise leave it to it.</summary>
@@ -579,7 +622,7 @@ public static class Names
 
     /// <summary>A column type EF Core has to be told, where its provider's own for the property's type isn't the column's:
     /// json and jsonb (a string would be sent as text); money, SQL Server's datetime (a datetime2 isn't equal to one, so
-    /// a key of it isn't found), text and xml; and PostgreSQL's timestamp (Npgsql's DateTime is timestamptz),
+    /// a key of it isn't found), text and xml; and PostgreSQL's timestamp and timetz (Npgsql's DateTime is timestamptz),
     /// bit(n) (a bool is boolean, a BitArray bit varying) and an enum or another type of its own (a string is text).</summary>
     public static string ColumnType(ColumnSchema column)
     {
@@ -595,6 +638,8 @@ public static class Names
         var type = column.GetClrType(TypeMapping.Modern);
         if ((column.NativeType == "timestamp" || column.NativeType == "timestamp without time zone") && type == typeof(DateTime))
             return "timestamp without time zone";
+        if (column.NativeType == "timetz" || column.NativeType == "time with time zone")
+            return "time with time zone";
         if (column.NativeType == "bit")
             return "bit(" + Math.Max(1, column.Size) + ")";
         if (StoreTypeString(column))
@@ -682,6 +727,8 @@ public static class Names
     public static string Initial(ColumnSchema column)
     {
         var (literal, clrDefault) = Literal(column);
+        if (literal == null && NeedsAValue(column) && !GivenByTheApplication(column))
+            return " = null!;"; // the database's
         return literal == null || clrDefault && !column.AllowDBNull ? "" : " = " + literal + ";";
     }
 

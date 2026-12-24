@@ -30,7 +30,7 @@ global using <%= Namespace %>.Web.Pages;
 namespace <%= Namespace %>.Web;
 
 /// <summary>The app: its name, and its roots' pages (their lists and editors).</summary>
-public static class Site
+public static class <%= Web.Site(SourceDatabase) %>
 {
     public const string Name = <%= Model.Literal(Namespace) %>;
     public const string Database = <%= Model.Literal(SourceDatabase.Name) %>;

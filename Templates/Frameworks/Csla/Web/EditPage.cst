@@ -58,7 +58,7 @@
     <%= field %>
 <% } %>
 
-    public override RootPage Root => Site.<%= Web.SiteProperty(Table) %>;
+    public override RootPage Root => <%= Web.Site(Table.Database) %>.<%= Web.SiteProperty(Table) %>;
 
     protected override async Task<<%= name %>> LoadAsync()
     {
@@ -71,7 +71,7 @@
             return await portal.CreateAsync();
         // the address's key as its type (Blazor's routes have none for it): another address is a row that isn't there
 <% foreach (ColumnSchema column in key) { if (Web.ParsesRoute(column)) { %>
-        if (!<%= Model.ParameterType(column) %>.TryParse(<%= Web.KeyParameter(column) %>, System.Globalization.CultureInfo.InvariantCulture, out var <%= Model.Parameter(column) %>))
+        if (!<%= Web.ParseRoute(column) %>)
             throw new DataNotFoundException(<%= Model.Literal(Table.Name) %>, <%= string.Join(", ", key.Select(c => Web.KeyParameter(c))) %>);
 <% } else { %>
         if (<%= Web.KeyParameter(column) %> is not <%= Web.RouteParameter(column).Type.TrimEnd('?') %> <%= Model.Parameter(column) %>)
@@ -101,5 +101,5 @@
 }
 <script runat="template">
 // "{model.OrderId}", "{model.OrderId} · {model.LineNum}"
-private static string KeyText(List<ColumnSchema> key) => string.Join(" · ", key.Select(c => "{model." + Model.Property(c) + "}"));
+private static string KeyText(List<ColumnSchema> key) => string.Join(" · ", key.Select(c => Model.IsBytes(c) ? "{KeyText.Of(model." + Model.Property(c) + ")}" : "{model." + Model.Property(c) + "}"));
 </script>

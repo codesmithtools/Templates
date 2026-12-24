@@ -113,6 +113,12 @@ private void Generate()
         "                return " + saveRefusal + ".Value;\n" +
         "        }\n" +
         "        return " + saveRefusal + ".Other;\n    }\n\n" +
+        "    /// <summary>A key's value in a row's address: as JSON has it, whatever the server's culture, and encoded (bytes as\n" +
+        "    /// base64url).</summary>\n" +
+        "    public static string Address<T>(T value)\n    {\n" +
+        "        if (value is byte[] bytes)\n            return System.Buffers.Text.Base64Url.EncodeToString(bytes);\n" +
+        "        var json = System.Text.Json.JsonSerializer.SerializeToElement(value);\n" +
+        "        return Uri.EscapeDataString(json.ValueKind == System.Text.Json.JsonValueKind.String ? json.GetString()! : json.GetRawText());\n    }\n\n" +
         "    /// <summary>A bit string (PostgreSQL's bit(n), as Npgsql reads it) as JSON has it: text of 0s and 1s.</summary>\n" +
         "    public static string? Bits(BitArray? bits)\n    {\n" +
         "        if (bits == null)\n            return null;\n" +
@@ -155,6 +161,8 @@ private void Generate()
     requests.SourceDatabase = SourceDatabase;
     requests.Namespace = Namespace;
     requests.ApiName = ApiName;
+    requests.KeyBytes = Web.Own(SourceDatabase, "KeyBytes");
+    requests.KeyBits = Web.Own(SourceDatabase, "KeyBits");
     string requestsFile = Path.Combine(OutputDirectory, ApiName + "Api.Requests.cs");
     requests.RenderToFile(requestsFile, true);
     Response.WriteLine(requestsFile);
@@ -175,6 +183,8 @@ private void Warn()
     {
         if (!table.HasPrimaryKey)
             Warning(table.FullName + " has no primary key: the API only lists its rows (no get, create, update or delete), and the UI shows them read-only.");
+        else if (Names.Unkeyable(table) == null && Web.Unaddressable(table) is ColumnSchema part) // Entities.cst says it of one EF Core can't have
+            Warning(table.FullName + "'s key has " + part.Name + " (" + part.NativeType + "), which can't be in a row's address: the API only lists its rows (no get, create, update or delete), and the UI shows them read-only.");
         foreach (ColumnSchema column in table.Columns)
         {
             if (Names.Period(table).Contains(column))

@@ -248,6 +248,7 @@ private void Generate(Model model)
             continue;
         var template = Create<ShellTemplate>();
         template.Source = source;
+        template.Site = Web.Site(SourceDatabase);
         template.Namespace = Namespace;
         template.RenderToFile(file, false);
     }
@@ -257,9 +258,13 @@ private void Generate(Model model)
 // Problems), as Model.md lists them too.
 private void Warn(Model model)
 {
+    foreach (string unrelated in Names.Unrelated(SourceDatabase, Exclude))
+        Warning(unrelated);
     var keyless = Names.Tables(SourceDatabase, Exclude).Where(t => !t.HasPrimaryKey).Select(t => t.Name).ToList();
     if (keyless.Count > 0)
         Warning(Model.And(keyless) + (keyless.Count == 1 ? " has" : " have") + " no primary key: no business objects or pages, as an object couldn't save a row (" + (keyless.Count == 1 ? "its EF Core entity is" : "their EF Core entities are") + " there, keyless).");
+    foreach (string note in model.KeyNotes)
+        Warning(note.Substring(0, note.LastIndexOf(": ")).Replace("`", "") + ": no business objects or pages (its EF Core entity is there).");
     var views = SourceDatabase.Views.Cast<ViewSchema>().Select(v => v.Name).ToList();
     if (views.Count > 0)
         Warning("The " + (views.Count == 1 ? "view " : "views ") + Model.And(views) + (views.Count == 1 ? " has" : " have") + " no business objects or pages: Csla.cst generates from tables (a read-only list of a view is yours to add).");
@@ -285,7 +290,7 @@ private void Warn(Model model)
     var shellTypes = new HashSet<string>(Directory.GetFiles(shell, "*.cs", SearchOption.AllDirectories)
         .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"^\s*(?:public |internal )?(?:sealed |static |abstract )*(?:partial )?(?:class|record|struct|enum|interface) (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline)
             .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value))
-        .Concat(Directory.GetFiles(shell, "*.razor", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension))) { "Site" };
+        .Concat(Directory.GetFiles(shell, "*.razor", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension)));
     foreach (TableSchema table in model.Tables)
         foreach (string type in new[] { Model.Class(table), model.IsChild(table) ? Model.ChildList(table) : Model.InfoName(table) }.Where(shellTypes.Contains))
             Warning($"{Model.Possessive(table.Name)} {type} has the name of a type of the web app's shell (Components/): its pages won't build until you rename the shell's {type}, or exclude the table.");

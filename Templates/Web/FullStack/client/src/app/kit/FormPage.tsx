@@ -3,7 +3,7 @@
 // saves, Escape cancels; leaving with changes that aren't saved asks first.
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Value } from "./cells.tsx";
-import { appName, resolve, tableNamed } from "./config.ts";
+import { appName, pickedFrom, resolve } from "./config.ts";
 import { invalidateTable } from "./data.ts";
 import { FormField } from "./fields.tsx";
 import { buildRequest, checkField, defaultFormValue, emptyValue, fieldEntry, formFields, problemErrors, sameValue, toFormValue } from "./form.ts";
@@ -34,11 +34,12 @@ function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReloa
   const keys = editing ? table.fields.filter((field) => field.key || (field.fixed && !field.generated)) : [];
 
   // the values to start from: the row's, or a new row's defaults and what the address fills in (?productId=BD-01)
-  const [defaults] = useState(() => Object.fromEntries(fields.map((field) => [field.name, defaultFormValue(field)])));
+  const [defaults] = useState(() => Object.fromEntries(fields.map((field) => [field.name, defaultFormValue(field, pickedFrom(table, field) !== undefined)])));
   const [initial] = useState<Record<string, FormValue>>(() => Object.fromEntries(fields.map((field) => {
-    if (row) return [field.name, toFormValue(field, row[field.name])];
+    const picked = pickedFrom(table, field) !== undefined;
+    if (row) return [field.name, toFormValue(field, row[field.name], picked)];
     const given = location.search.get(field.name);
-    return [field.name, given !== null ? toFormValue(field, field.kind === "boolean" ? given === "true" : given) : defaults[field.name]];
+    return [field.name, given !== null ? toFormValue(field, !picked && field.kind === "boolean" ? given === "true" : given, picked) : defaults[field.name]];
   })));
   const [values, setValues] = useState(initial);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -48,7 +49,7 @@ function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReloa
   const [saving, setSaving] = useState(false);
 
   const dirty = fields.some((field) => !sameValue(values[field.name], initial[field.name]));
-  const checks = useMemo(() => Object.fromEntries(fields.map((field) => [field.name, editing && sameValue(values[field.name], initial[field.name]) ? undefined : checkField(field, values[field.name] ?? null, !editing)])), [fields, values, initial, editing]);
+  const checks = useMemo(() => Object.fromEntries(fields.map((field) => [field.name, editing && sameValue(values[field.name], initial[field.name]) ? undefined : checkField(field, values[field.name] ?? null, !editing, pickedFrom(table, field) !== undefined)])), [table, fields, values, initial, editing]);
   const errorOf = (field: Field) => fieldEntry(server, field.name) ?? (tried || fieldEntry(touched, field.name) ? checks[field.name] : undefined);
   const wrong = fields.filter((field) => errorOf(field)).length;
   const required = fields.filter((field) => field.required);
@@ -126,16 +127,12 @@ function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReloa
     void save();
   };
 
-  const referenceOf = (field: Field) => {
-    const relation = table.references.find((r) => r.columns.length === 1 && r.columns[0][0] === field.name);
-    return relation && tableNamed(relation.table) ? { table: relation.table, column: relation.columns[0][1], label: relation.label } : undefined;
-  };
   const keyFields = editing ? [] : fields.filter((field) => field.key);
   const otherFields = fields.filter((field) => !keyFields.includes(field));
   const title = row ? rowTitle(table, row) : "";
   const render = (field: Field) => (
     <FormField key={field.name} table={table} field={field} value={values[field.name] ?? null} values={values}
-      onChange={(value) => change(field, value)} error={errorOf(field)} disabled={saving} reference={referenceOf(field)} creating={!editing} />
+      onChange={(value) => change(field, value)} error={errorOf(field)} disabled={saving} reference={pickedFrom(table, field)} creating={!editing} />
   );
 
   return (

@@ -47,6 +47,6 @@ else
         ValueKind.Date => Formats.Date(Value),
         ValueKind.DateTime => Formats.DateTime(Value),
         ValueKind.Bool => Value is true ? "Yes" : "No",
-        _ => Value?.ToString() ?? "",
+        _ => KeyText.Of(Value),
     };
 }
