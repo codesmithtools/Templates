@@ -23,7 +23,7 @@ public interface ITransaction : IAsyncDisposable
 
 /// <summary>A row that isn't there (any more).</summary>
 public class DataNotFoundException(string table, params object?[] key)
-    : Exception($"{table} has no row {string.Join(", ", key)}.")
+    : Exception($"{table} has no row {string.Join(", ", key.Select(part => part is byte[] bytes ? Convert.ToBase64String(bytes) : part))}.")
 {
     public string Table { get; } = table;
     public IReadOnlyList<object?> Key { get; } = key;

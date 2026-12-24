@@ -60,7 +60,7 @@
     private IReadOnlyDictionary<object, string>? <%= Web.LookupField(lookup) %>;
 <% } %>
 
-    public override RootPage Root => Site.<%= Web.SiteProperty(Table) %>;
+    public override RootPage Root => <%= Web.Site(Table.Database) %>.<%= Web.SiteProperty(Table) %>;
 
     protected override Type EditableType => typeof(<%= name %>);
 <% if (filters.Count == 1) { %>

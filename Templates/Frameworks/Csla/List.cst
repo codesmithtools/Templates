@@ -21,6 +21,10 @@
 // Customize <%= name %> in a file of your own: public partial class <%= name %> { ... } (another [Fetch] for criteria of your own).
 // </auto-generated>
 #nullable enable
+<% if (Model.AnalyzerWarns(criteria.SelectMany(c => c.Columns))) { %>
+// the data portal's criteria: CSLA serializes these types, though its analyzer doesn't know them all
+#pragma warning disable CSLA0010
+<% } %>
 
 using Csla;
 using <%= Namespace %>.Dal;

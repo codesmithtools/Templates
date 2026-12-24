@@ -65,7 +65,7 @@ public static class Web
 
     // ---- fields ----
 
-    public enum Kind { Text, LongText, Integer, Decimal, Money, Date, DateTime, Time, Bool, Lookup, List, Choice, Unsupported }
+    public enum Kind { Text, LongText, Integer, Decimal, Money, Date, DateTime, Time, Bool, Lookup, List, Choice, Key, Unsupported }
 
     /// <summary>How a column's edited: its type, its size, its name.</summary>
     public static Kind KindOf(Model model, ColumnSchema column)
@@ -96,7 +96,7 @@ public static class Web
             case "bool":
                 return Kind.Bool;
             default:
-                return Kind.Unsupported; // bytes, a Guid, ...: not on the form
+                return Model.KeyInput(column) ? Kind.Key : Kind.Unsupported; // bytes, a Guid, ... that aren't a key's: not on the form
         }
     }
 
@@ -241,7 +241,7 @@ public static class Web
     /// <summary>A list's column's ValueKind.</summary>
     public static string ValueKind(Model model, ColumnSchema column)
     {
-        if (column.IsPrimaryKeyMember && KindOf(model, column) is Kind.Text or Kind.Integer)
+        if (KindOf(model, column) == Kind.Key || column.IsPrimaryKeyMember && KindOf(model, column) is Kind.Text or Kind.Integer)
             return "Key";
         switch (KindOf(model, column))
         {
@@ -313,6 +313,8 @@ public static class Web
                 return "<DateField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Bool:
                 return "<SwitchField " + string.Join(" ", attributes) + " />";
+            case Web.Kind.Key:
+                return "<KeyField " + string.Join(" ", attributes) + " />";
             case Web.Kind.List:
                 return "<ListField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Choice:
@@ -360,6 +362,23 @@ public static class Web
     /// route constraint, which isn't a string.</summary>
     public static bool ParsesRoute(ColumnSchema column) =>
         RouteParameter(column).Type == "string?" && Model.ParameterType(column) != "string";
+
+    /// <summary>What parses it: DateOnly.TryParse(KeyDay, ..., out var day).</summary>
+    public static string ParseRoute(ColumnSchema column) => Model.IsBytes(column)
+        ? "KeyText.TryBytes(" + KeyParameter(column) + ", out var " + Model.Parameter(column) + ")"
+        : Model.ParameterType(column) + ".TryParse(" + KeyParameter(column) + ", System.Globalization.CultureInfo.InvariantCulture, out var " + Model.Parameter(column) + ")";
+
+    // ---- the app's own class ----
+
+    /// <summary>The class that has the roots' pages (Site.g.cs): Site, or AppSite where a table's object is a Site.</summary>
+    public static string Site(DatabaseSchema database)
+    {
+        var classes = new HashSet<string>(database.Tables.Cast<TableSchema>().Select(Model.Class));
+        string name = classes.Contains("Site") ? "AppSite" : "Site";
+        for (int i = 2; classes.Contains(name); i++)
+            name = "AppSite" + i;
+        return name;
+    }
 
     /// <summary>A key's route: {KeyOrderId:long}/{KeyLineNum:int}.</summary>
     public static string RouteTemplate(IEnumerable<ColumnSchema> key, string prefix = "Key") =>

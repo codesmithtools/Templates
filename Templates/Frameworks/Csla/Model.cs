@@ -37,6 +37,15 @@ public sealed class Model
     /// <summary>What the model left out, and why (Model.md lists them).</summary>
     public List<string> Notes { get; } = new();
 
+    /// <summary>Those of the notes that say a table's key can't be an object's: generating warns with them.</summary>
+    public List<string> KeyNotes { get; } = new();
+
+    private void LeaveOut(string note)
+    {
+        Notes.Add(note);
+        KeyNotes.Add(note);
+    }
+
     private Model(DatabaseSchema database, string exclude, string children)
     {
         _exclude = exclude;
@@ -56,7 +65,9 @@ public sealed class Model
             else if (!table.HasPrimaryKey)
                 Notes.Add($"`{table.Name}` has no primary key: a business object couldn't save it.");
             else if (Names.Unkeyable(table) is ColumnSchema part)
-                Notes.Add($"`{table.Name}`'s key has `{part.Name}` ({part.NativeType}), which EF Core can't have in a key: a business object couldn't save it.");
+                LeaveOut($"`{table.Name}`'s key has `{part.Name}` ({part.NativeType}), which EF Core can't have in a key: a business object couldn't save it.");
+            else if (Key(table).FirstOrDefault(IsList) is ColumnSchema list)
+                LeaveOut($"`{table.Name}`'s key has `{list.Name}` ({list.NativeType}), a list: a page's address can't have one.");
             else
             {
                 foreach (MemberColumnSchema column in table.PrimaryKey.MemberColumns)
@@ -260,7 +271,8 @@ public sealed class Model
         foreach (TableKeySchema key in ForeignKeys(table))
         {
             var columns = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().Select(c => table.Columns[c.Name]).ToList();
-            if (columns.Any(c => !included.Contains(c)))
+            // nor by a key no object has (an inet's): the data portal has no criteria of its type
+            if (columns.Any(c => !included.Contains(c) || IsList(c)) || Names.Unkeyable(key.PrimaryKeyTable) != null)
                 continue;
             string signature = string.Join(",", columns.Select(ParameterType));
             string name = "By" + Names.Entity(key.PrimaryKeyTable);
@@ -279,7 +291,7 @@ public sealed class Model
     /// <summary>Whether a root has a name/value list: another table refers to it (a lookup), by its single-column key,
     /// and it has a column to show.</summary>
     public bool HasNameValueList(TableSchema table) =>
-        !IsChild(table) && table.PrimaryKey.MemberColumns.Count == 1 && DisplayColumn(table) != null &&
+        !IsChild(table) && table.PrimaryKey.MemberColumns.Count == 1 && !IsBytes(Key(table)[0]) && DisplayColumn(table) != null &&
         table.Database.Tables.Cast<TableSchema>().SelectMany(t => t.ForeignKeys.Cast<TableKeySchema>())
             .Any(k => Same(k.PrimaryKeyTable, table) && !(Tables.Any(t => Same(t, k.ForeignKeyTable)) && IsChild(k.ForeignKeyTable) && Same(Parent(k.ForeignKeyTable), table)));
 
@@ -393,6 +405,37 @@ public sealed class Model
         return type == "string?" ? "string" : type == "byte[]" ? "byte[]?" : type;
     }
 
+    /// <summary>Whether a new object has no value for a column until it's chosen: a foreign key's that can't be null, a
+    /// number, a date or a GUID. Its 0 would be a customer nobody chose, so the property may be null, and has to be set.</summary>
+    public bool Chosen(ColumnSchema column) =>
+        column.IsForeignKeyMember && Settable(column) && !column.AllowDBNull && !DatabaseDefault(column) && Default(column) == null &&
+        Names.ClrType(column) is { IsValueType: true } type && type != typeof(bool) && !IsBits(column);
+
+    /// <summary>An editable object's property's type: Type, that may be null until it's chosen (Chosen).</summary>
+    public string EditType(ColumnSchema column) => Type(column) + (Chosen(column) ? "?" : "");
+
+    /// <summary>The value of an editable object's property (order.CustomerId) that's been set, as the DTO has it.</summary>
+    public string Set(ColumnSchema column, string value) => value + (Chosen(column) ? ".GetValueOrDefault()" : "");
+
+    /// <summary>An editable object's key's value, for the data portal's operations.</summary>
+    public string ReadKey(ColumnSchema column) => Set(column, Read(column)) + (IsBytes(column) ? "!" : "");
+
+    /// <summary>Bytes: a binary, varbinary or bytea column.</summary>
+    public static bool IsBytes(ColumnSchema column) => ParameterType(column) == "byte[]";
+
+    /// <summary>Whether the pages have an input for a GUID or bytes: a key's column, its own or a foreign key's.</summary>
+    public static bool KeyInput(ColumnSchema column) =>
+        (column.IsPrimaryKeyMember || column.IsForeignKeyMember) && ParameterType(column) is ("Guid" or "byte[]");
+
+    /// <summary>A GUID key the application sets: a new object starts with a new one.</summary>
+    public bool NewGuid(ColumnSchema column) => KeySetOnce(column) && !column.IsForeignKeyMember && ParameterType(column) == "Guid" && Default(column) == null;
+
+    // CSLA's analyzer (CSLA0010) knows fewer types than its serializer: these are its serializer's too.
+    private static readonly HashSet<string> UnknownToAnalyzer = new() { "DateOnly", "TimeOnly", "TimeSpan", "DateTimeOffset", "byte[]" };
+
+    /// <summary>Whether a data portal operation takes one of the columns' types CSLA's analyzer doesn't know.</summary>
+    public static bool AnalyzerWarns(IEnumerable<ColumnSchema> columns) => columns.Any(c => UnknownToAnalyzer.Contains(ParameterType(c)));
+
     /// <summary>The PropertyInfo's type: the property's, but a list's is CSLA's MobileList.</summary>
     public static string FieldType(ColumnSchema column) => IsList(column) ? "Csla.Core.MobileList<" + ElementType(column) + ">" : Type(column);
 
@@ -467,7 +510,7 @@ public sealed class Model
             attributes.Add($"RegularExpression(\"^([01]{count})?$\", ErrorMessage = \"{{0}} is {what}: 0s and 1s.\")");
             return attributes;
         }
-        if (type == "string" && required)
+        if (required && (type == "string" || Chosen(column) || type == "byte[]" && KeyInput(column)))
             attributes.Add("Required");
         if (type == "string" && column.Size > 0 && column.Size < 1_000_000)
             attributes.Add($"StringLength({column.Size})");
@@ -483,9 +526,9 @@ public sealed class Model
             {
                 "datetime" when Names.Dialect(column.Table.Database) == "SqlServer" => ("1753-01-01", "9999-12-31T23:59:59.997", "from 1753 on"),
                 "smalldatetime" => ("1900-01-01", "2079-06-06T23:59:00", "from 1900 to 2079"),
-                _ => ("0001-01-02", type == "DateOnly" ? "9999-12-31" : "9999-12-31T23:59:59", ""),
+                _ => ("0001-01-02", type == "DateOnly" ? "9999-12-31" : type == "DateTimeOffset" ? "9999-12-31T23:59:59Z" : "9999-12-31T23:59:59", "") /* Z: read as local time, it's past the last moment west of UTC */,
             };
-            if (required || years.Length > 0)
+            if (required && !Chosen(column) || years.Length > 0)
                 attributes.Add($"Range(typeof({type}), \"{from}\", \"{to}\", ParseLimitsInInvariantCulture = true, ErrorMessage = \"{{0}} is " +
                     (required ? "required" + (years.Length > 0 ? ", " + years : "") : "a date " + years) + ".\")");
         }

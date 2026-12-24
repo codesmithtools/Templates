@@ -50,7 +50,7 @@ public static class ListColumns
             ValueKind.Date => Formats.Date(value),
             ValueKind.DateTime => Formats.DateTime(value),
             ValueKind.Bool => value is true ? "Yes" : "No",
-            _ => Convert.ToString(value, CultureInfo.CurrentCulture) ?? "",
+            _ => value is byte[] ? KeyText.Of(value) : Convert.ToString(value, CultureInfo.CurrentCulture) ?? "",
         };
     }
 
@@ -71,8 +71,11 @@ public static class Url
     public static string Segment(object? value) => Uri.EscapeDataString(value switch
     {
         null => "",
-        DateTime d => d.ToString("s", CultureInfo.InvariantCulture),
+        // all of it: a key at 14:30:00.123 isn't found by 14:30:00
+        DateTime d => d.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
+        DateTimeOffset or TimeOnly or DateOnly => ((IFormattable)value).ToString("O", CultureInfo.InvariantCulture),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        byte[] bytes => KeyText.Address(bytes),
         _ => value.ToString() ?? "",
     });
 }
@@ -211,17 +214,38 @@ public sealed class Counts(IDataPortalFactory portals)
 /// <summary>How values read: in the app's culture (Program.cs: UseRequestLocalization).</summary>
 public static class Formats
 {
-    public static string Money(object? value) => value is null ? "" : Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString("C2", CultureInfo.CurrentCulture);
+    /// <summary>An amount: two places, or as many as it has (0.0042 isn't $0.00).</summary>
+    public static string Money(object? value)
+    {
+        if (value is null)
+            return "";
+        decimal amount = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        return amount.ToString("C" + Places(amount, 2), CultureInfo.CurrentCulture);
+    }
 
+    /// <summary>A number: its column's places (scale), or as many as it has.</summary>
     public static string Number(object? value, int scale = 0) => value switch
     {
         null => "",
-        decimal d => d.ToString("N" + scale, CultureInfo.CurrentCulture),
-        double d => d.ToString("N" + scale, CultureInfo.CurrentCulture),
-        float f => f.ToString("N" + scale, CultureInfo.CurrentCulture),
+        decimal d => d.ToString("N" + Places(d, scale), CultureInfo.CurrentCulture),
+        double or float => Real(value, scale, "#,0."),
         IFormattable f => f.ToString("N0", CultureInfo.CurrentCulture),
         _ => value.ToString() ?? "",
     };
+
+    /// <summary>The places a number is shown with: at least its column's.</summary>
+    public static int Places(decimal value, int scale) => Math.Max(scale, (value / 1.0000000000000000000000000000m).Scale);
+
+    /// <summary>A double or a float with its column's places, or every digit it has where those would hide some.</summary>
+    public static string Real(object value, int scale, string whole)
+    {
+        string all = ((IFormattable)value).ToString("R", CultureInfo.InvariantCulture);
+        string text = ((IFormattable)value).ToString(whole + new string('0', scale) + new string('#', Math.Max(0, 15 - scale)), CultureInfo.InvariantCulture);
+        bool same = value is float f ? float.Parse(text, CultureInfo.InvariantCulture) == f : double.Parse(text, CultureInfo.InvariantCulture).Equals(value);
+        return same && !all.Contains('E')
+            ? ((IFormattable)value).ToString(whole + new string('0', scale) + new string('#', Math.Max(0, 15 - scale)), CultureInfo.CurrentCulture)
+            : ((IFormattable)value).ToString("R", CultureInfo.CurrentCulture);
+    }
 
     public static string Date(object? value) => value switch
     {
