@@ -43,6 +43,8 @@ Core's, for its provider for that database (`UseSqlServer`, `UseNpgsql`, `UseMyS
   - PostgreSQL: `timestamp` (Npgsql's `DateTime` is `timestamptz`), `bit(n)` and an enum get their column types. An
     enum is a `string` whose parameters get its type (`StoreTypeStringMapping`, in the context's file). `timestamptz`
     is written as UTC (a local time is made UTC; one of no kind is taken as UTC), and `bit(1)` is a `bool`.
+    The entity uses `NpgsqlTypes.NpgsqlInet` for `inet` to keep network prefixes such as `/24`. An `inet[]` is a
+    `NpgsqlInet?[]` because PostgreSQL allows nulls in the list.
   - MySQL: `DATE` and `TIME` are `DateOnly` and `TimeOnly`, through converters (MySql.EntityFrameworkCore reads
     `DateTime` and `TimeSpan`).
   - A column's default is `HasDefaultValue(5)` for a literal of the property's type, and `HasDefaultValueSql("now()")`
