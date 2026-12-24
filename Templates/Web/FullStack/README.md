@@ -212,7 +212,7 @@ What the app does with what a schema has. `cs generate` warns of each of these i
 | PostgreSQL's `inet`, `macaddr` | Text in JSON (`"10.0.0.1"`, `"08:00:2b:01:02:03"`). An `inet`'s network (`/24`) isn't shown, and a new value has none. |
 | `xml` | Text; the database checks that it's XML. |
 | A `float` or `double` that isn't finite (PostgreSQL, SQLite) | `"NaN"`, `"Infinity"` or `"-Infinity"` in JSON; the client's is a number. |
-| A value .NET has none for: an `interval` of a month or more, a date before the year 1, MySQL's `0000-00-00`, a number of more digits than a `decimal`, an array of two dimensions | That row can't be read, nor a page of the list with it: a 500 that says the table, the column, the row's key and the value. Other tables work. |
+| A value .NET has none for: an `interval` of a month or more, a date before the year 1, MySQL's `0000-00-00`, a number of more digits than a `decimal`, an array of two dimensions | That row can't be read, nor a page of the list with it: a 500 that names the table and column. Only in Development does the response include the key and value. Other pages and tables work. |
 | A bit string (PostgreSQL's `bit(n)`, `bit varying`; MySQL's `BIT(n)`) | Text of 0s and 1s. `BIT(1)` and PostgreSQL's `bit(1)` are a bool. |
 | A SQL Server `rowversion` | The form sends it back: a row someone else has changed since is refused (409). |
 | A SQL Server temporal table | Works: its period's columns are the database's, and its history table is left out. |

@@ -105,9 +105,17 @@ public static partial class <%= ApiName %>Api
             }
             catch (UnreadableValueException e) when (!context.Response.HasStarted)
             {
-                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("<%= Namespace %>.<%= ApiName %>Api").LogError(e.InnerException, "{Problem}", e.Message);
-                await TypedResults.Problem(e.Message, statusCode: StatusCodes.Status500InternalServerError, title: "A value in the database can't be read.",
-                    extensions: new Dictionary<string, object?> { ["table"] = e.Table, ["column"] = e.Column, ["key"] = e.Key, ["value"] = e.Value }).ExecuteAsync(context);
+                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("<%= Namespace %>.<%= ApiName %>Api")
+                    .LogError("Could not read a value from {Table}.{Column}.", e.Table, e.Column);
+                var fields = new Dictionary<string, object?> { ["table"] = e.Table, ["column"] = e.Column };
+                bool development = context.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment();
+                if (development)
+                {
+                    fields["key"] = e.Key;
+                    fields["value"] = e.Value;
+                }
+                await TypedResults.Problem(development ? e.Detail : e.Message, statusCode: StatusCodes.Status500InternalServerError, title: "A value in the database can't be read.",
+                    extensions: fields).ExecuteAsync(context);
             }
         });
     }
@@ -251,13 +259,17 @@ public static partial class <%= ApiName %>Api
 
     // A value the database has and its column's .NET type doesn't.
     private sealed class UnreadableValueException(string table, string column, Dictionary<string, object?> key, string? value, Type type, Exception error) : Exception(
-        table + "." + column + (key.Count == 0 ? "" : " of row " + string.Join(", ", key.Select(part => part.Key + " " + Convert.ToString(part.Value, CultureInfo.InvariantCulture)))) +
-        (value == null ? " can't be read as " : " is " + value + ", which can't be read as ") + NameOf(type) + ". Change the value, or leave the column out.", error)
+        table + "." + column + " can't be read as " + NameOf(type) + ". Change the value, or leave the column out.", error)
     {
         public string Table { get; } = table;
         public string Column { get; } = column;
         public Dictionary<string, object?> Key { get; } = key;
         public string? Value { get; } = value;
+
+        // Only in Development, like the database's own message on a failed save.
+        public string Detail => Table + "." + Column +
+            (Key.Count == 0 ? "" : " of row " + string.Join(", ", Key.Select(part => part.Key + " " + Convert.ToString(part.Value, CultureInfo.InvariantCulture)))) +
+            (Value == null ? " can't be read as " : " is " + Value + ", which can't be read as ") + NameOf(type) + ". Change the value, or leave the column out.";
 
         private static string NameOf(Type type) =>
             type.GetElementType() is { } element ? "a list of " + NameOf(element) + " values" : (Nullable.GetUnderlyingType(type) ?? type).Name;
