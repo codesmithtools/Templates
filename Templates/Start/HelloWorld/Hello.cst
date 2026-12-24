@@ -10,7 +10,7 @@ namespace <%= TargetNamespace %>
     {
 <% if (Fields != null)
    foreach (string field in Fields) { %>
-        public string <%= field %> { get; set; }
+        public string <%= field %> { get; set; } = "";
 <% } %>
     }
 }
