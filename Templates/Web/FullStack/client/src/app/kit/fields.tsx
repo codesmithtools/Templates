@@ -46,7 +46,7 @@ function Choices({ id, options, chosen, onChange, disabled, describedBy }: { id:
 }
 
 /** A list's items as chips, and a box that adds one (Enter, or a comma); Backspace in the empty box takes the last. */
-function ListInput({ id, field, items, onChange, invalid, disabled, describedBy }: { id: string; field: Field; items: string[]; onChange: (items: string[]) => void; invalid: boolean; disabled?: boolean; describedBy?: string }) {
+function ListInput({ id, field, items, onChange, invalid, disabled, describedBy }: { id: string; field: Field; items: (string | null)[]; onChange: (items: (string | null)[]) => void; invalid: boolean; disabled?: boolean; describedBy?: string }) {
   const [text, setText] = useState("");
   const add = () => {
     if (text.trim() === "") return;
@@ -57,7 +57,7 @@ function ListInput({ id, field, items, onChange, invalid, disabled, describedBy 
     <div className={cx("input", "input--chips", invalid && "is-invalid", disabled && "is-disabled")}>
       {items.map((item, i) => (
         <span key={i} className="chip">
-          <span className={cx("chip__text", item === "" && "is-none")}>{item === "" ? (field.items === "text" ? "empty" : "none") : item}</span>
+          <span className={cx("chip__text", (item === null || item === "") && "is-none")}>{item === "" ? "empty" : item ?? "none"}</span>
           <button type="button" className="chip__remove" aria-label={`Remove ${item || "this item"}`} disabled={disabled} onClick={() => onChange(items.filter((_, j) => j !== i))}>
             <Icon name="x" size={12} />
           </button>
@@ -111,7 +111,7 @@ export function FieldInput(props: InputProps & { creating?: boolean; describedBy
       return <Choices id={id} options={field.options ?? []} chosen={text === "" ? [] : text.split(",")} onChange={(chosen) => onChange(chosen.join(","))} disabled={disabled} describedBy={describedBy} />;
     case "list": {
       const items = Array.isArray(value) ? value : [];
-      if (field.options) return <Choices id={id} options={field.options} chosen={items} onChange={onChange} disabled={disabled} describedBy={describedBy} />;
+      if (field.options && items.every((item) => item !== null)) return <Choices id={id} options={field.options} chosen={items} onChange={onChange} disabled={disabled} describedBy={describedBy} />;
       return <ListInput id={id} field={field} items={items} onChange={onChange} invalid={invalid} disabled={disabled} describedBy={describedBy} />;
     }
     case "boolean":

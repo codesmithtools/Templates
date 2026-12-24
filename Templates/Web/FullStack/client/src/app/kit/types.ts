@@ -161,7 +161,7 @@ export interface Database {
 }
 
 /** A form's value of a field: text as the input has it, a bool, a list's items (as text), or null. */
-export type FormValue = string | boolean | string[] | null;
+export type FormValue = string | boolean | (string | null)[] | null;
 
 /** What a field's input gets (customize.tsx's inputs). */
 export interface InputProps {

@@ -683,7 +683,7 @@ public static class Web
 
     // A floating-point number that may be NaN or infinite is one of the client's own (Client.cst)
     private static string ZodOf(ColumnSchema column, string type, bool request) =>
-        type is "double" or "float" && NotFinite(column.Table.Database, "") ? request ? "floatSent" : "float" : ZodOf(type);
+        type is "double" or "float" && Provider(column.Table.Database) is not ("SqlSchemaProvider" or "MySQLSchemaProvider") ? request ? "floatSent" : "float" : ZodOf(type);
 
     private static string ZodOf(string type) => type switch
     {

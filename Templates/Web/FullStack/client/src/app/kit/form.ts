@@ -54,7 +54,7 @@ export const emptyValue = (value: FormValue | undefined): boolean =>
 export function toFormValue(field: Field, value: unknown, picked = false): FormValue {
   if (picked) return value === null || value === undefined ? "" : String(value);
   if (field.kind === "boolean") return value === null || value === undefined ? (field.nullable ? null : false) : Boolean(value);
-  if (field.kind === "list") return Array.isArray(value) ? value.map((item) => (item === null || item === undefined ? "" : String(item))) : value === null || value === undefined || value === "" ? [] : [String(value)];
+  if (field.kind === "list") return Array.isArray(value) ? value.map((item) => (item === null || item === undefined ? null : String(item))) : value === null || value === undefined || value === "" ? [] : [String(value)];
   if (value === null || value === undefined) return "";
   if (typeof value === "number" && (field.kind === "money" || field.kind === "decimal") && field.scale !== undefined) return value.toFixed(field.scale);
   const text = String(value);
@@ -100,7 +100,11 @@ export function fromFormValue(field: Field, value: FormValue, creating = false, 
   if (field.kind === "list") {
     const items = Array.isArray(value) ? value : [];
     if (items.length === 0 && field.nullable) return null;
-    return items.map((item) => (item === "" && field.items !== "text" ? null : numeric(field.items) ? fromNumber(field, item) : item));
+    return items.map((item) => {
+      if (item === null || (item === "" && field.items !== "text")) return null;
+      if (field.items === "boolean") return item.trim().toLowerCase() === "true";
+      return numeric(field.items) ? fromNumber(field, item) : item;
+    });
   }
   if (emptyValue(value)) return field.nullable ? null : numeric(field.kind) || field.kind === "enum" ? undefined : "";
   const text = String(value);
@@ -132,13 +136,14 @@ export function fromFormValue(field: Field, value: FormValue, creating = false, 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** What's wrong with a list's item (undefined: nothing). None ("") is an item a list may have, and NaN a number a
+/** What's wrong with a list's item (undefined: nothing). None (null) is an item a list may have, and NaN a number a
  * floating-point one's may be. */
-function checkItem(field: Field, item: string): string | undefined {
-  if (item === "") return undefined;
+function checkItem(field: Field, item: string | null): string | undefined {
+  if (item === null || item === "") return undefined;
   if (field.options) return field.options.includes(item) ? undefined : "isn't one of its values.";
   const clean = item.trim().replace(/[,\s]/g, "");
   switch (field.items) {
+    case "boolean": return /^(true|false)$/i.test(item.trim()) ? undefined : "isn't true or false.";
     case "integer": return /^[-+]?\d+$/.test(clean) ? undefined : "isn't a whole number.";
     case "decimal": return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(clean) || (!field.exact && /^(NaN|-?Infinity)$/.test(clean)) ? undefined : "isn't a number.";
     case "uuid": return uuidPattern.test(item.trim()) ? undefined : "isn't a GUID.";
@@ -179,6 +184,7 @@ export function checkField(field: Field, value: FormValue, creating = false, pic
     case "decimal":
     case "money": {
       const clean = text.trim().replace(/[,\s]/g, "");
+      if (field.kind === "decimal" && !field.exact && field.scale === undefined && /^(NaN|-?Infinity)$/.test(text.trim())) return undefined;
       // (a float's 1e+21 too)
       if (!(field.scale === undefined && !field.exact ? /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i : /^[-+]?(\d+\.?\d*|\.\d+)$/).test(clean)) return field.kind === "money" ? "Enter an amount, like 12.50." : "Enter a number.";
       const [whole, fraction = ""] = plain(text).replace("-", "").split(".");
