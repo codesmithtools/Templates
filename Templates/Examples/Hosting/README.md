@@ -48,7 +48,7 @@ Where the engine comes from:
 ```
 
 Its build runs `cs generate Records.csp` before the compiler, and compiles what it writes (`App/Generated/`, a record
-for each table of `PetShop.db3`). `App/Program.cs` uses the records, which are in no file of the project until it
+for each table of `PetShop.db3`). `App/Program.cs` lists the records, which are in no file of the project until it
 builds.
 
 - The build generates again only when the `.csp`, a template, or anything else generating read changed. Otherwise it
