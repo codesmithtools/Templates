@@ -139,6 +139,10 @@ public static class Web
     /// table's entity has its name, so the entity's is never hidden.</summary>
     public static string Own(DatabaseSchema database, string name) => Entities(database).Contains(name) ? name + "Record" : name;
 
+    /// <summary>A type of TypeScript's own that the client uses (Promise): globalThis.Promise where a table's entity has
+    /// its name, which would hide it.</summary>
+    public static string Global(DatabaseSchema database, string name) => Entities(database).Contains(name) ? "globalThis." + name : name;
+
     /// <summary>What a table's entity is named like, of the types FullStack generates, and what that type is named
     /// instead (a warning each): another table's records, the API's and the client's own types.</summary>
     public static List<string> Clashes(TableSchema table, string apiName)
@@ -167,9 +171,11 @@ public static class Web
         foreach (string own in new[] { "SaveProblem", "SaveRefusal", apiName + "RowCount" })
             if (own == entity)
                 Clash("the API's own " + own, Own(table.Database, own));
-        foreach (string own in new[] { "Paged", "ListOptions", "RowCount", "Problem", "ApiError" })
+        foreach (string own in new[] { "Paged", "ListOptions", "RowCount", "Problem", "ApiError", apiName + "Client", apiName + "ClientOptions" })
             if (own == entity)
                 Clash("the client's own " + own, Own(table.Database, own));
+        if (ClientProperty(table) == "rowCountRecords" && entity == "RowCount")
+            clashes.Add(table.FullName + "'s calls in the client are rowCountRecords: its rowCounts counts every table's rows.");
         return clashes;
     }
 
@@ -177,11 +183,27 @@ public static class Web
     private static readonly HashSet<string> Known = new HashSet<string>
     {
         "string", "bool", "byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal",
-        "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Guid", "byte[]", "char",
+        "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Guid", "byte[]", "char", IPAddress, PhysicalAddress,
     };
 
-    /// <summary>Whether the API and the UI take a column as text without knowing it is (PostgreSQL's inet, a range,
-    /// hstore): its .NET type isn't one they know, nor an array of one.</summary>
+    // PostgreSQL's inet, and its macaddr and macaddr8, which the API writes and reads as text (Requests.cst's converters)
+    private const string IPAddress = "System.Net.IPAddress", PhysicalAddress = "System.Net.NetworkInformation.PhysicalAddress";
+
+    private static bool AnyOf(DatabaseSchema database, string exclude, params string[] types) => Tables(database, exclude).SelectMany(Names.Columns)
+        .Any(c => types.Contains(IsArray(c) ? Element(c) : Names.Type(c).TrimEnd('?')));
+
+    /// <summary>Whether a table of the app's has an IP address, or a MAC address.</summary>
+    public static bool IPAddresses(DatabaseSchema database, string exclude) => AnyOf(database, exclude, IPAddress);
+
+    public static bool PhysicalAddresses(DatabaseSchema database, string exclude) => AnyOf(database, exclude, PhysicalAddress);
+
+    /// <summary>Whether a table of the app's has a floating-point number that may be NaN or infinite, which JSON has as text
+    /// ("NaN"): SQL Server's and MySQL's can't be.</summary>
+    public static bool NotFinite(DatabaseSchema database, string exclude) =>
+        Provider(database) is not ("SqlSchemaProvider" or "MySQLSchemaProvider") && AnyOf(database, exclude, "double", "float");
+
+    /// <summary>Whether the API and the UI take a column as text without knowing it is: its .NET type isn't one they know,
+    /// nor an array of one.</summary>
     public static bool Unknown(ColumnSchema column) =>
         Names.Mapped(column) && BitString(column) == null && !Known.Contains(IsArray(column) ? Element(column) : Names.Type(column).TrimEnd('?'));
 
@@ -612,6 +634,15 @@ public static class Web
         };
     }
 
+    /// <summary>The database's type for any value's text, in a CAST.</summary>
+    public static string TextType(DatabaseSchema database) => Provider(database) switch
+    {
+        "SqlSchemaProvider" => "nvarchar(max)",
+        "MySQLSchemaProvider" => "char",
+        "PostgreSQLSchemaProvider" or "SQLiteSchemaProvider" => "text",
+        _ => "varchar(4000)",
+    };
+
     /// <summary>A whole-number column of the key: a search that's a number finds its row by it.</summary>
     public static bool NumberKey(ColumnSchema column) =>
         column.IsPrimaryKeyMember && Names.Type(column).TrimEnd('?') is "byte" or "short" or "int" or "long";
@@ -625,8 +656,8 @@ public static class Web
         if (BitString(column) != null)
             schema = request ? "z.string().regex(/" + BitPattern(column) + "/)" : "z.string()";
         else if (IsArray(column))
-            // an array's text may hold nulls (PostgreSQL's arrays do; a number's can't, as Npgsql reads them)
-            schema = "z.array(" + (AsText(column) ? ZodNumberText(Element(column), request) : (values != null ? ZodEnum(values) : ZodOf(Element(column))) + (ZodOf(Element(column)) == "z.string()" ? ".nullable()" : "")) + ")";
+            // an array may hold nulls (any of PostgreSQL's)
+            schema = "z.array(" + (AsText(column) ? ZodNumberText(Element(column), request) : values != null ? ZodEnum(values) : ZodOf(column, Element(column), request)) + ".nullable())";
         else if (values != null && IsSet(column))
             schema = request
                 ? "z.string().refine((value) => value === \"\" || value.split(\",\").every((item) => " + TsArray(values) + ".includes(item)))"
@@ -636,7 +667,7 @@ public static class Web
         else if (AsText(column))
             schema = ZodNumberText(Names.Type(column).TrimEnd('?'), request);
         else
-            schema = ZodOf(Names.Type(column).TrimEnd('?'));
+            schema = ZodOf(column, Names.Type(column).TrimEnd('?'), request);
         if (request && Limited(column))
             schema += ".max(" + column.Size + ")";
         if (request && Names.IsRowVersion(column))
@@ -649,6 +680,10 @@ public static class Web
             return schema + ".optional()"; // it can only be what it was
         return !column.AllowDBNull ? schema : request ? schema + ".nullish()" : schema + ".nullable()";
     }
+
+    // A floating-point number that may be NaN or infinite is one of the client's own (Client.cst)
+    private static string ZodOf(ColumnSchema column, string type, bool request) =>
+        type is "double" or "float" && NotFinite(column.Table.Database, "") ? request ? "floatSent" : "float" : ZodOf(type);
 
     private static string ZodOf(string type) => type switch
     {
@@ -692,7 +727,7 @@ public static class Web
 
     /// <summary>A key or filter parameter's TypeScript type.</summary>
     public static string TypeScript(ColumnSchema column) =>
-        Zod(column, false).StartsWith("z.number") ? "number" : Zod(column, false).StartsWith("z.boolean") ? "boolean" : "string";
+        Zod(column, false).StartsWith("z.number") || Zod(column, false).StartsWith("float") ? "number" : Zod(column, false).StartsWith("z.boolean") ? "boolean" : "string";
 
     /// <summary>The client's types of a table (its entity's name; its schema's is Schema after it): its list's sort,
     /// filter and options, and its requests (CreateProductRequest, with CreateProductRequestSchema), each with Record
@@ -708,5 +743,18 @@ public static class Web
     public static string TsUpdate(TableSchema table) => Own(table.Database, "Update" + Names.Entity(table) + "Request");
 
     /// <summary>The client's property for a table's calls: its set in camel case (lineItems).</summary>
-    public static string ClientProperty(TableSchema table) => char.ToLowerInvariant(Names.Set(table)[0]) + Names.Set(table).Substring(1);
+    public static string ClientProperty(TableSchema table)
+    {
+        string name = char.ToLowerInvariant(Names.Set(table)[0]) + Names.Set(table).Substring(1);
+        return name == "rowCounts" ? "rowCountRecords" : name;
+    }
+
+    // What every object of JavaScript's has: a request without a column of one's name seems to have it
+    private static readonly HashSet<string> OnEveryObject = new HashSet<string>
+        { "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf" };
+
+    /// <summary>The request a schema checks, in TypeScript: for a table with a column named like what every object has
+    /// (constructor), a copy that has nothing but the request's own.</summary>
+    public static string Sent(TableSchema table) =>
+        Names.Columns(table).Any(c => OnEveryObject.Contains(Json(c))) ? "Object.assign(Object.create(null), request)" : "request";
 }

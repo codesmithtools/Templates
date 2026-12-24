@@ -13,7 +13,7 @@
 <%@ Assembly Src="Web.cs" %>
 <%
     var model = Model.Of(Table.Database, Exclude, Children);
-    string item = Model.Class(Table);
+    string item = Web.Object(Model.Class(Table), Namespace);
     string list = Model.ChildList(Table);
     string grid = Web.Grid(Table);
     var columns = Web.FormColumns(model, Table);
@@ -30,7 +30,7 @@
    <%= Model.Possessive(Model.Class(model.Parent(Table))) %> <%= list %>, edited in place. Add to it in a
    file of your own (public partial class <%= grid %>: Columns, Totals, OnRowAdded), or replace it with your own <%= grid %>.razor outside Generated/: then this one isn't generated.
 </auto-generated> *@
-@inherits ChildGrid<<%= list %>, <%= item %>>
+@inherits ChildGrid<<%= Web.Object(list, Namespace) %>, <%= item %>>
 
 <GridCard TItem="<%= item %>" Grid="this" Columns="<%= inline.Count %>">
     <Head>

@@ -227,7 +227,7 @@ each table became.
 | A view | Left out: no objects or pages. Generating warns. |
 | A table named like a type the code makes for another (`ProductInfo`, `ProductConfiguration`) | The type that's made gives way (`ProductReadOnlyInfo`). Generating warns. |
 | A table named `Site` | Supported: the app's own `Site` (its name and pages) is `AppSite`. |
-| A table named like a type of the web app's shell (`Issue`, `Problem`, `Lookup`) | Its pages don't build: rename the shell's type (it's yours), or exclude the table. |
+| A table named like a type the objects' code or the pages use (`Issue`, `Program`, `Claim`) | Its object gives way (`IssueEntity`); its EF Core entity is `Issue`. Generating warns. |
 | Bytes and a `uuid` that aren't in a key, a column with no .NET type (`geography`) | Not on the forms (a save keeps the value); the last has no property. Generating warns. |
 | Two foreign keys of a table with the same types | One fetch by them (the data portal tells fetches apart by type). Generating warns. |
 

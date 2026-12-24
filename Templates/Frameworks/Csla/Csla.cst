@@ -260,6 +260,8 @@ private void Warn(Model model)
 {
     foreach (string unrelated in Names.Unrelated(SourceDatabase, Exclude))
         Warning(unrelated);
+    foreach (TableSchema table in Names.Tables(SourceDatabase, Exclude).Where(t => Names.Entity(t) == ContextName))
+        Warning(table.FullName + "'s entity is " + ContextName + ", as the DbContext is, and one of them has to have another name: set ContextName to another.");
     var keyless = Names.Tables(SourceDatabase, Exclude).Where(t => !t.HasPrimaryKey).Select(t => t.Name).ToList();
     if (keyless.Count > 0)
         Warning(Model.And(keyless) + (keyless.Count == 1 ? " has" : " have") + " no primary key: no business objects or pages, as an object couldn't save a row (" + (keyless.Count == 1 ? "its EF Core entity is" : "their EF Core entities are") + " there, keyless).");
@@ -278,22 +280,15 @@ private void Warn(Model model)
             (Model.InfoName(table), name + "Info", "read-only object"), (Model.ListName(table), name + "List", "read-only list"),
             (Model.Dto(table), name + "Dto", "DTO"), (Model.Dal(table), name + "Dal", "DAL"), (Names.Configuration(table), name + "Configuration", "EF Core configuration"),
         })
-            if (type != usual)
-                renamed.Add($"{Model.Possessive(name)} {what} is {type}: {usual} is another table's");
+            if (type != usual && !(model.IsChild(table) && what.StartsWith("read-only")))
+                renamed.Add($"{Model.Possessive(name)} {what} is {type}: {usual} is {Model.WhyNot(table, usual)}");
+        if (model.IsChild(table) && Names.Set(table) != Names.Entity(table) && Model.ChildList(table) != Names.Set(table))
+            renamed.Add($"{Model.Possessive(name)} list is {Model.ChildList(table)}: {Names.Set(table)} is {Model.WhyNot(table, Names.Set(table))}");
         if (name.EndsWith("Entity") && !CodeSmith.Engine.StringUtil.ToPascalCase(table.Name).EndsWith("Entity"))
             renamed.Add($"{Model.Possessive(table.Name)} object is {name}: {name.Substring(0, name.Length - "Entity".Length)} is a type the generated code uses");
     }
     foreach (string clash in renamed)
         Warning("A name gives way: " + clash + ".");
-    // an object named like a type of the web app's shell (Issue, Problem, Lookup): the pages import both
-    string shell = Path.Combine(CodeTemplateInfo.DirectoryName, "Web", "Shell");
-    var shellTypes = new HashSet<string>(Directory.GetFiles(shell, "*.cs", SearchOption.AllDirectories)
-        .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"^\s*(?:public |internal )?(?:sealed |static |abstract )*(?:partial )?(?:class|record|struct|enum|interface) (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline)
-            .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value))
-        .Concat(Directory.GetFiles(shell, "*.razor", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension)));
-    foreach (TableSchema table in model.Tables)
-        foreach (string type in new[] { Model.Class(table), model.IsChild(table) ? Model.ChildList(table) : Model.InfoName(table) }.Where(shellTypes.Contains))
-            Warning($"{Model.Possessive(table.Name)} {type} has the name of a type of the web app's shell (Components/): its pages won't build until you rename the shell's {type}, or exclude the table.");
     // the columns a form can't edit: kept as they are when a row's saved
     var unmapped = model.Tables.SelectMany(t => t.Columns.Cast<ColumnSchema>().Where(c => !Names.Mapped(c) && !Names.Period(t).Contains(c)).Select(c => $"{t.Name}.{c.Name} ({c.NativeType})")).ToList();
     if (unmapped.Count > 0)

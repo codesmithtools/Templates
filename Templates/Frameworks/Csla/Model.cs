@@ -115,7 +115,7 @@ public sealed class Model
                 _parentKeys[table] = candidate.Key;
                 _why[table] = candidate.Identifying
                     ? $"its key starts with {Possessive(candidate.Key.PrimaryKeyTable.Name)}"
-                    : $"deleting a {candidate.Key.PrimaryKeyTable.Name} row deletes its rows";
+                    : $"deleting {A(candidate.Key.PrimaryKeyTable.Name)} row deletes its rows";
                 break;
             }
         }
@@ -318,8 +318,106 @@ public sealed class Model
 
     // ---- names ----
 
-    /// <summary>The editable object: the entity's name (Orders: Order).</summary>
-    public static string Class(TableSchema table) => Names.Entity(table);
+    /// <summary>The editable object: the entity's name (Orders: Order), with Entity after it where the objects' code or
+    /// the pages use that name for something else (Program: ProgramEntity; the entity is Program all the same).</summary>
+    public static string Class(TableSchema table) => ClassNames.GetValue(table.Database.Tables, tables =>
+    {
+        var entities = new HashSet<string>(tables.Cast<TableSchema>().Select(Names.Entity), StringComparer.OrdinalIgnoreCase);
+        return tables.Cast<TableSchema>().ToDictionary(t => (t.Owner, t.Name), t =>
+        {
+            string name = Names.Entity(t);
+            if (!Used.Contains(name) && !t.Columns.Cast<ColumnSchema>().Any(c => name == Names.Property(c) + "Property"))
+                return name;
+            string other = name + "Entity";
+            for (int i = 2; !entities.Add(other); i++)
+                other = name + "Entity" + i;
+            return other;
+        });
+    })[(table.Owner, table.Name)];
+
+    private static readonly ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), string>> ClassNames = new();
+
+    // What an object's types can't be named, found by building one for each name the objects' code, the pages and the web
+    // app's shell see: the object's own methods and files, and types they use (attributes, components, the shell's own).
+    // Only those: a name that builds is kept.
+    private static readonly HashSet<string> Used = new()
+    {
+        "Create", "Delete", "DeleteSelf", "Fetch", "Insert", "Load", "OnCreated", "OnFetched", "OnSaved", "OnSaving", "ToDto", "Update", "Dal", "Csla",
+        "Program",
+        "ActivatorUtilities", "ActivatorUtilitiesConstructorAttribute", "ActivityTrackingOptions", "AllowCookieRedirectAttribute", "AntiforgeryStateProvider",
+        "AntiforgeryToken", "App", "ApplicationBuilder", "AsParametersAttribute", "AsyncServiceScope", "AttributeTargets", "AuthenticationState",
+        "AuthenticationStateChangedHandler", "AuthorizationActions", "AuthorizeRouteView", "AuthorizeView", "AuthorizeViewCore", "BackgroundService",
+        "BackgroundServiceExceptionBehavior", "BadHttpRequestException", "Base64FormattingOptions", "BindAttributes", "BindElementAttribute",
+        "BindInputElementAttribute", "BinderOptions", "BindingAddress", "Breadcrumbs", "CallType", "CascadingAuthenticationState",
+        "CascadingParameterAttribute", "CascadingParameterAttributeBase", "CascadingParameterInfo", "CascadingTypeParameterAttribute",
+        "ChainedConfigurationProvider", "ChainedConfigurationSource", "ChoiceField", "Claim", "ClaimsIdentity", "ClaimsPrincipal", "CommandPalette",
+        "ComponentEndpointConventionBuilder", "CompositeEndpointDataSource", "ConfigurationBinder", "ConfigurationBuilder", "ConfigurationDebugViewContext",
+        "ConfigurationKeyNameAttribute", "ConfigurationManager", "ConfigurationPath", "ConfigurationProvider", "ConfigurationReloadToken",
+        "ConfigurationRoot", "ConfigureAwaitOptions", "ConfigureHostBuilder", "ConfigureWebHostBuilder", "ConfirmHost", "Confirmation", "Confirmations",
+        "ConnectionEndpointRouteBuilder", "ConsoleLifetimeOptions", "ConsoleModifiers", "ControllerActionEndpointConventionBuilder", "CookieBuilder",
+        "CookieOptions", "CookiePolicyOptions", "Counts", "CreateAttribute", "CreateChildAttribute", "CultureInfo", "DataAnnotationsValidator",
+        "DataPortalChildOperationAttribute", "DataPortalException", "DataPortalOperationAttribute", "DataPortalOperations",
+        "DataPortalServerResourceAttribute", "DataPortalServerRoutingTagAttribute", "DataTransfer", "DataTransferItem", "DateField",
+        "DefaultEndpointDataSource", "DefaultEndpointFilterInvocationContext", "DefaultFilesOptions", "DefaultHttpContext", "DefaultHttpContextFactory",
+        "DefaultServiceProviderFactory", "DelegateStartup", "DeleteAttribute", "DeleteSelfAttribute", "DeleteSelfChildAttribute", "DemoUser", "DemoUsers",
+        "DeveloperExceptionPageOptions", "DirectoryBrowserOptions", "DisableHttpMetricsAttribute", "DisplayAttribute", "DoNotSerializeAttribute",
+        "DotNetObjectReference", "DotNetStreamReference", "DriveInfo", "DriveNotFoundException", "DynamicComponent", "EditContext", "EditContextProperties",
+        "EditForm", "Editor", "EditorRequiredAttribute", "ElementReference", "ElementReferenceContext", "EndpointDataSource", "EndpointDescriptionAttribute",
+        "EndpointFilterDelegate", "EndpointFilterFactoryContext", "EndpointFilterInvocationContext", "EndpointGroupNameAttribute",
+        "EndpointMetadataCollection", "EndpointNameAttribute", "EnumerableExecutor", "EnumerationOptions", "EnvironmentName", "Environments",
+        "ErrorBoundaryBase", "ErrorEventHandler", "EventArgs", "EventCallbackFactory", "EventHandlerAttribute", "EventHandlers", "EventId",
+        "ExceptionHandlerOptions", "ExcludeFromDescriptionAttribute", "ExecuteAttribute", "ExecuteChildAttribute", "FetchAttribute", "FetchChildAttribute",
+        "FieldBase", "FieldCssClassProvider", "FieldFrame", "FieldIdentifier", "FileAttributes", "FileConfigurationProvider", "FileLoadExceptionContext",
+        "FileOptions", "FileServerOptions", "FileStreamOptions", "FileSystemWatcher", "FocusOnNavigate", "FormCollection", "FormFile", "FormMappingScope",
+        "FormSection", "Formats", "ForwardedHeadersOptions", "FragmentString", "FromKeyedServicesAttribute", "GCNotificationStatus",
+        "GenericUriParserOptions", "HeadContent", "HostAbortedException", "HostApplicationBuilder", "HostApplicationBuilderSettings", "HostAttribute",
+        "HostBuilder", "HostDefaults", "HostOptions", "HostString", "HtmlRenderer", "HttpContextAccessor", "HttpMethodOverrideOptions", "HttpMethods",
+        "HttpProtocol", "HttpRequest", "HttpRequestOptions", "HttpResponse", "HttpValidationProblemDetails", "HubEndpointConventionBuilder",
+        "IApplicationBuilder", "IApplicationLifetime", "IBusinessBase", "IChildDataPortal", "IChildDataPortalFactory", "IComponent", "IComponentActivator",
+        "IConfiguration", "IConfigurationBuilder", "IConfigurationManager", "IConfigurationProvider", "IConfigurationRoot", "IConfigurationSection",
+        "IConfigurationSource", "IContainsDeletedList", "IContentTypeHttpResult", "IDataPortal", "IDataPortalFactory", "IDataPortalResult", "IEditor",
+        "IEditorPage", "IEndpointConventionBuilder", "IEndpointFilter", "IErrorBoundaryLogger", "IExternalScopeProvider", "IFileHttpResult",
+        "IFormCollection", "IFormFile", "IFormFileCollection", "IHandleEvent", "IHeaderDictionary", "IHealthChecksBuilder", "IHostApplicationBuilder",
+        "IHostApplicationLifetime", "IHostBuilder", "IHostEnvironmentAuthenticationStateProvider", "IHostLifetime", "IHostedLifecycleService",
+        "IHostingEnvironment", "IHostingStartup", "IHttpClientFactory", "IHttpContextAccessor", "IHttpContextFactory", "IHubEndpointConventionBuilder",
+        "IISOptions", "IInlineConstraintResolver", "IJSComponentConfiguration", "IJSInProcessRuntime", "IJSObjectReference", "IJSStreamReference",
+        "IKeyedServiceProvider", "ILogger", "ILoggerFactory", "IMiddleware", "IMiddlewareFactory", "IMvcBuilder", "IMvcCoreBuilder", "INamedRouter",
+        "INavigationInterception", "IOrderedQueryable", "IOutboundParameterTransformer", "IParameterPolicy", "IPersistentComponentStateStore",
+        "IProblemDetailsService", "IProblemDetailsWriter", "IPropertyInfo", "IQueryCollection", "IQueryProvider", "IQueryable", "IRazorComponentsBuilder",
+        "IRequestCookieCollection", "IResponseCookies", "IResult", "IRouteBuilder", "IRouteConstraint", "IRouteHandler", "IRouter", "IRoutingFeature",
+        "IScrollToLocationHash", "IServerSideBlazorBuilder", "IServiceCollection", "IServiceProviderIsService", "IServiceScope", "IServiceScopeFactory",
+        "ISession", "ISocketsHttpHandlerBuilder", "IStartup", "IStartupConfigureServicesFilter", "ISupportExternalScope", "ISupportRequiredService",
+        "IWebHostBuilder", "IWebHostEnvironment", "Icon", "ImportMapDefinition", "InjectAttribute", "InlineRouteParameterParser", "InputCheckbox",
+        "InputDateType", "InputHidden", "InputText", "InputTextArea", "InsertAttribute", "InsertChildAttribute", "InteractiveAutoRenderMode",
+        "InteractiveServerRenderMode", "InteractiveWebAssemblyRenderMode", "InternalBufferOverflowException", "Issue", "JSCallResultType",
+        "JSComponentConfigurationStore", "JSDisconnectedException", "JSException", "JSInProcessRuntime", "JSInvokableAttribute", "JSRuntime", "JsonContent",
+        "KeyField", "KeyText", "LayoutAttribute", "LayoutView", "LinkGenerator", "LinkOptions", "LinkParser", "LinqObservableCollectionExtension",
+        "ListColumns", "ListField", "LocationChangeException", "LocationChangingContext", "LogDefineOptions", "LogLevel", "LoggerExternalScopeProvider",
+        "LoggerFactory", "LoggerFactoryOptions", "LoggerFilterOptions", "LoggerMessage", "LoggerMessageAttribute", "LookupField", "LookupPicker",
+        "MainLayout", "MatcherPolicy", "MethodInfo", "Microsoft", "MiddlewareFactory", "MutexAcl", "NamedWaitHandleOptions", "NavLink", "NavLinkMatch",
+        "NavigationException", "NavigationLock", "NavigationOptions", "NotUndoableAttribute", "NotifyFilters", "NumberField",
+        "ObjectAuthorizationRulesAttribute", "ObjectFactory", "PageActionEndpointConventionBuilder", "PageTitle", "Palette", "Parallel", "ParallelEnumerable",
+        "ParallelLoopResult", "ParallelLoopState", "ParallelMergeOptions", "ParallelOptions", "ParameterAttribute", "ParameterPolicyFactory",
+        "ParameterValue", "ParameterView", "PersistedStateSerializationMode", "PersistentComponentState", "PersistentStateAttribute", "Problem",
+        "ProblemDetailsContext", "ProblemDetailsOptions", "ProviderAliasAttribute", "QueryCollection", "QueryString", "RangeAttribute",
+        "RazorComponentsEndpointConventionBuilder", "ReadOnlyField", "ReconnectModal", "RelationshipTypes", "RemoteBrowserFileStreamOptions",
+        "RenamedEventHandler", "RenderFragment", "RenderHandle", "RenderModeAttribute", "RendererInfo", "RequestDelegate", "RequestDelegateFactory",
+        "RequestDelegateFactoryOptions", "RequestDelegateResult", "RequestLocalizationOptions", "RequiredAttribute", "ResourceAssetCollection",
+        "ResourceAssetProperty", "ResourcePreloader", "RestoreBehavior", "RestoreOptions", "RestoringComponentStateSubscription", "Results", "RootPage",
+        "RouteBase", "RouteBuilder", "RouteCollection", "RouteConstraintBuilder", "RouteConstraintMatcher", "RouteContext", "RouteDirection", "RouteEndpoint",
+        "RouteEndpointBuilder", "RouteGroupContext", "RouteHandler", "RouteHandlerOptions", "RouteHandlerServices", "RouteOptions",
+        "RouteValueEqualityComparer", "RouteValuesAddress", "RouteView", "Router", "RouterMiddleware", "Routes", "RoutingFeature", "RuleSeverity",
+        "RunLocalAttribute", "SameSiteMode", "SaveRefusal", "SectionContent", "SectionOutlet", "SemaphoreAcl", "SendFileFallback", "SequencePosition",
+        "ServiceCollection", "ServiceDescriptor", "ServiceKeyAttribute", "ServiceKeyLookupMode", "ServiceProvider", "ServiceProviderOptions",
+        "SessionOptions", "Sidebar", "SmartDate", "Stat", "StaticFileOptions", "StatusCodePagesOptions", "StatusCodes", "StreamConfigurationProvider",
+        "StreamConfigurationSource", "StreamResponseBodyFeature", "StringLengthAttribute", "StringSplitOptions", "SupplyParameterFromFormAttribute",
+        "SwitchField", "System", "TagsAttribute", "TaskContinuationOptions", "TaskCreationOptions", "TaskStatus", "TextField", "ThemeSwitch", "Toast",
+        "ToastHost", "ToastKind", "Toasts", "TouchPoint", "TransactionIsolationLevel", "TransactionalAttribute", "TransactionalTypes", "TypedResults",
+        "UpdateAttribute", "UpdateChildAttribute", "UriComponents", "UriCreationOptions", "UriTypeConverter", "Url", "UserMenu", "Utilities",
+        "ValidatableTypeAttribute", "ValidationMessageStore", "ValidationSummary", "ValueKind", "VirtualPathContext", "WatcherChangeTypes",
+        "WebApplicationBuilder", "WebApplicationOptions", "WebElementReferenceContext", "WebHostBuilderContext", "WebHostBuilderOptions", "WebHostDefaults",
+        "WebSocketAcceptContext", "WebSocketManager", "WebSocketOptions", "WelcomePageOptions",
+    };
 
     /// <summary>A child's list: plural (LineItem: LineItems).</summary>
     public static string ChildList(TableSchema table) =>
@@ -336,22 +434,31 @@ public sealed class Model
     public static string InfoName(TableSchema table) => GiveWay(table, Class(table) + "Info", Class(table) + "ReadOnlyInfo");
     public static string ListName(TableSchema table) => GiveWay(table, Class(table) + "List", Class(table) + "ReadOnlyList");
     public static string CountName(TableSchema table) => GiveWay(table, ListName(table) + "Count", Class(table) + "RowCount");
-    public static string NameValueListName(TableSchema table) => GiveWay(table, Class(table) + "NameValueList", Class(table) + "Lookup");
+    public static string NameValueListName(TableSchema table) => // (a SettingNameValue's list is SettingNameValueList)
+        ClassesOf(table.Database).Contains(Class(table) + "NameValue") ? Class(table) + "Lookup" : GiveWay(table, Class(table) + "NameValueList", Class(table) + "Lookup");
     public static string Dto(TableSchema table) => GiveWay(table, Class(table) + "Dto", Class(table) + "RowDto");
     public static string DalInterface(TableSchema table) => GiveWay(table, "I" + Class(table) + "Dal", "I" + Class(table) + "DataAccess");
-    public static string Dal(TableSchema table) => GiveWay(table, Class(table) + "Dal", Class(table) + "EfDal");
+    public static string Dal(TableSchema table) => // (IPhone's isn't IPhoneDal next to a Phone: that's the interface of Phone's)
+        Class(table)[0] == 'I' && ClassesOf(table.Database).Contains(Class(table).Substring(1)) ? Class(table) + "EfDal" : GiveWay(table, Class(table) + "Dal", Class(table) + "EfDal");
 
-    /// <summary>A type's name, or another where a table's class (its entity's) has it: the table's name wins.</summary>
+    /// <summary>Why a type isn't named as usual, for a warning: the name is another table's, or one the code uses.</summary>
+    public static string WhyNot(TableSchema table, string name) => ClassesOf(table.Database).Contains(name) ? "another table's" : "a type the generated code uses";
+
+    /// <summary>A type's name, or another where a table's class (its entity's) has it, or the generated code uses it for
+    /// something else (Culture's CultureInfo): that wins.</summary>
     public static string GiveWay(TableSchema table, string name, string instead)
     {
-        var classes = Classes.GetValue(table.Database.Tables, tables => new HashSet<string>(tables.Cast<TableSchema>().Select(Names.Entity)));
-        if (name == Class(table) || !classes.Contains(name))
+        var classes = ClassesOf(table.Database);
+        if (name == Class(table) || !classes.Contains(name) && !Used.Contains(name))
             return name;
         string other = instead;
         for (int i = 2; classes.Contains(other); i++)
             other = instead + i;
         return other;
     }
+
+    private static HashSet<string> ClassesOf(DatabaseSchema database) =>
+        Classes.GetValue(database.Tables, tables => new HashSet<string>(tables.Cast<TableSchema>().Select(Class)));
 
     private static readonly ConditionalWeakTable<TableSchemaCollection, HashSet<string>> Classes = new();
 
@@ -577,6 +684,9 @@ public sealed class Model
 
     /// <summary>A name's possessive: Orders', Order's.</summary>
     public static string Possessive(string name) => name.EndsWith("s") ? name + "'" : name + "'s";
+
+    // A name with its article: an Employee, a Category; a User, a Unit, as they're said
+    private static string A(string name) => (Regex.IsMatch(name, "^([aeio]|u(?!ni|s[aeiu]|til))", RegexOptions.IgnoreCase) ? "an " : "a ") + name;
 
     /// <summary>A sentence's list: "A", "A and B", "A, B and C".</summary>
     public static string And(IEnumerable<string> items)

@@ -231,13 +231,13 @@ public static class <%= entity %>Endpoints
                 _ => desc ? <%= Order(first, "Descending") %> : <%= Order(first, "") %>,
             };
 <% } %>
-            var items = await rows.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
+            var items = await <%= api %>.ReadAsync(db, rows.Skip((page - 1) * pageSize).Take(pageSize), cancellationToken);
             return TypedResults.Ok(new PagedList<<%= response %>>(items.Select(<%= response %>.<%= fromEntity %>).ToList(), total, page, pageSize));
         }).WithName("List<%= set %>");
 <% if (key.Count > 0) { %>
 
         group.MapGet("/<%= Web.KeyRoute(Table) %>", async Task<Results<Ok<<%= response %>>, NotFound>> (<%= keyParameters %>, <%= ContextName %> db, CancellationToken cancellationToken) =>
-            await db.<%= set %>.FindAsync([<%= keyArguments %>], cancellationToken) is { } entity
+            await <%= api %>.FindAsync(db.<%= set %>, [<%= keyArguments %>], cancellationToken) is { } entity
                 ? TypedResults.Ok(<%= response %>.<%= fromEntity %>(entity))
                 : TypedResults.NotFound())
             .WithName("Get<%= entity %>");
@@ -253,7 +253,7 @@ public static class <%= entity %>Endpoints
 
         group.MapPut("/<%= Web.KeyRoute(Table) %>", async Task<Results<NoContent, NotFound, ProblemHttpResult>> (<%= keyParameters %>, <%= update %> request, <%= ContextName %> db, IHostEnvironment environment, CancellationToken cancellationToken) =>
         {
-            if (await db.<%= set %>.FindAsync([<%= keyArguments %>], cancellationToken) is not { } entity)
+            if (await <%= api %>.FindAsync(db.<%= set %>, [<%= keyArguments %>], cancellationToken) is not { } entity)
                 return TypedResults.NotFound();
 <% foreach (ColumnSchema column in fixedColumns) { string property = Names.Property(column); %>
             if (request.<%= property %> != null && request.<%= property %> != <%= Web.FromEntity(column, "entity." + property, api) %>)
@@ -274,7 +274,7 @@ public static class <%= entity %>Endpoints
 
         group.MapDelete("/<%= Web.KeyRoute(Table) %>", async Task<Results<NoContent, NotFound, ProblemHttpResult>> (<%= keyParameters %>, <%= ContextName %> db, IHostEnvironment environment, CancellationToken cancellationToken) =>
         {
-            if (await db.<%= set %>.FindAsync([<%= keyArguments %>], cancellationToken) is not { } entity)
+            if (await <%= api %>.FindAsync(db.<%= set %>, [<%= keyArguments %>], cancellationToken) is not { } entity)
                 return TypedResults.NotFound();
             db.<%= set %>.Remove(entity);
             if (await <%= api %>.SaveAsync(db, environment, <%= explain %>, cancellationToken) is { } problem)

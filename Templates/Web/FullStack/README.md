@@ -132,7 +132,8 @@ at. It's split at the words the schema knows (its tables' names, its other names
   - Any table's name works too. Where a table's entity is named like a type FullStack generates, the generated type
     gives way, and a warning says so: a table named `ProductResponse` makes Product's response record
     `ProductResponseRecord`, one named `SaveProblem` makes the API's `SaveProblemRecord`, and one named
-    `ProductConfiguration` makes Product's EF Core configuration `ProductEntityConfiguration`. The API's code names
+    `ProductConfiguration` makes Product's EF Core configuration `ProductEntityConfiguration`. One named like a type of
+    TypeScript's (`Promise`, `Record`) keeps its name, and the client says `globalThis.Promise`. The API's code names
     each entity by its namespace. A key's or a filter's parameter named like a C# or
     TypeScript keyword, or like one the code around it has (`db`, `request`, `row`; a list's `page`, `sort`, `items`,
     the UI's `q`), gets `Value` after it (a filter: `Filter`): `classValue`, `dbValue`, `?pageFilter=2`.
@@ -207,7 +208,11 @@ What the app does with what a schema has. `cs generate` warns of each of these i
 | A view | Leaves it out: no API, no pages. |
 | A table named like a type FullStack generates (`ProductResponse`, `SaveProblem`, `ProductConfiguration`) | Works: the generated type gives way (`ProductResponseRecord`). |
 | An enum (MySQL's `ENUM`, PostgreSQL's), MySQL's `SET` | A select (a SET: its values to pick from); the API checks the value (400). |
-| A PostgreSQL array (`text[]`, `int[]`, an enum's) | A list in JSON, and a list's input. An array of two dimensions isn't: one such row makes its table's list fail. |
+| A PostgreSQL array (`text[]`, `int[]`, an enum's) | A list in JSON, and a list's input. An item may be `null`. An array of two dimensions can't be read (see below). |
+| PostgreSQL's `inet`, `macaddr` | Text in JSON (`"10.0.0.1"`, `"08:00:2b:01:02:03"`). An `inet`'s network (`/24`) isn't shown, and a new value has none. |
+| `xml` | Text; the database checks that it's XML. |
+| A `float` or `double` that isn't finite (PostgreSQL, SQLite) | `"NaN"`, `"Infinity"` or `"-Infinity"` in JSON; the client's is a number. |
+| A value .NET has none for: an `interval` of a month or more, a date before the year 1, MySQL's `0000-00-00`, a number of more digits than a `decimal`, an array of two dimensions | That row can't be read, nor a page of the list with it: a 500 that says the table, the column, the row's key and the value. Other tables work. |
 | A bit string (PostgreSQL's `bit(n)`, `bit varying`; MySQL's `BIT(n)`) | Text of 0s and 1s. `BIT(1)` and PostgreSQL's `bit(1)` are a bool. |
 | A SQL Server `rowversion` | The form sends it back: a row someone else has changed since is refused (409). |
 | A SQL Server temporal table | Works: its period's columns are the database's, and its history table is left out. |
@@ -215,8 +220,8 @@ What the app does with what a schema has. `cs generate` warns of each of these i
 | A unique key another table's foreign key refers to | Given when the row is made, then read-only. |
 | A column with a default (`DEFAULT now()`, `DEFAULT 'low'`) | A new row may leave it out, and the database gives it; the form starts with it where it's a value. For nullable fields, explicit `null` overrides a literal default. With an expression, clear the field after creation. |
 | A `timestamptz` (MySQL's `TIMESTAMP`, SQL Server's `datetimeoffset`) | Sent in UTC (or with its offset); the form shows and sends it in the browser's time. |
-| A column without a .NET type (PostgreSQL's `point`, SQL Server's `geography`) | Leaves it out of the entity, the API and the UI. |
-| A column of a type the API and the UI don't know (PostgreSQL's `inet`, a range) | Takes it as text: check it reads and saves. |
+| A column without a .NET type (PostgreSQL's `point`, `cidr` and ranges, SQL Server's `geography`) | Leaves it out of the entity, the API and the UI. |
+| A column of a .NET type the API and the UI don't know (a provider of your own may have one) | Takes it as text: check it reads and saves. |
 | A key of dates, times, GUIDs, bytes, bits or text | Works: get, update, delete, filters and links. Bytes are base64 in JSON and base64url in an address, and text with a `/`, `?`, `#` or `%` is escaped (the client does it). An address can't have text that's empty, `.` or `..`. |
 | A composite key | Its addresses have its columns in the key's order, which may not be the table's. |
 | A key EF Core can't have, or an address can't (`hierarchyid`, `inet`, `varbit`, an array) | Lists the rows, read-only. |

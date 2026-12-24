@@ -161,6 +161,7 @@ private void Generate()
     requests.SourceDatabase = SourceDatabase;
     requests.Namespace = Namespace;
     requests.ApiName = ApiName;
+    requests.Exclude = Exclude;
     requests.KeyBytes = Web.Own(SourceDatabase, "KeyBytes");
     requests.KeyBits = Web.Own(SourceDatabase, "KeyBits");
     string requestsFile = Path.Combine(OutputDirectory, ApiName + "Api.Requests.cs");

@@ -13,7 +13,7 @@
 <%@ Assembly Src="Web.cs" %>
 <%
     var model = Model.Of(Table.Database, Exclude, Children);
-    string name = Model.Class(Table);
+    string name = Web.Object(Model.Class(Table), Namespace);
     string info = Model.InfoName(Table);
     string page = Web.ListPage(Table);
     string route = Web.Route(Table);
@@ -36,18 +36,18 @@
 <ListView TItem="<%= info %>" Page="this">
 <% if (filters.Count > 0) { %>
     <Filters>
-<% foreach (var filter in filters) { var column = filter.Columns[0]; var lookup = Web.LookupOf(model, column); string label = Web.Singular(lookup); %>
+<% foreach (var filter in filters) { var column = filter.Columns[0]; var lookup = Web.LookupOf(model, column); string label = Web.LookupLabel(column), every = "Every " + Web.Singular(lookup).ToLowerInvariant(); %>
         <div class="filter">
             <span><%= label %></span>
             <LookupPicker Items="<%= Web.LookupField(lookup) %>" Value="<%= Web.FilterProperty(column) %>" ValueChanged="value => Pick(nameof(<%= Web.FilterProperty(column) %>), value)"
-                          AllowNone NoneText="Every <%= label.ToLowerInvariant() %>" Placeholder="Every <%= label.ToLowerInvariant() %>" AriaLabel="<%= label %>" />
+                          AllowNone NoneText="<%= every %>" Placeholder="<%= every %>" AriaLabel="<%= label %>" />
         </div>
 <% } %>
     </Filters>
 <% } %>
     <Columns>
 <% foreach (ColumnSchema column in columns) { var lookup = Web.LookupOf(model, column); %>
-        <Column TItem="<%= info %>" Title="<%= lookup != null && Model.Friendly(column).EndsWith(" ID") ? Web.Singular(lookup) : Model.Friendly(column) %>" Value="row => row.<%= Model.Property(column) %>"<%= Web.ValueKind(model, column) == "Text" ? "" : " Kind=\"ValueKind." + Web.ValueKind(model, column) + "\"" %><%= Web.KindOf(model, column) is Web.Kind.Decimal or Web.Kind.Money && Web.Scale(column) > 0 ? " Scale=\"" + Web.Scale(column) + "\"" : "" %><%= lookup != null ? " Lookup=\"" + Web.LookupField(lookup) + "\"" : "" %> />
+        <Column TItem="<%= info %>" Title="<%= lookup != null ? Web.LookupLabel(column) : Model.Friendly(column) %>" Value="row => row.<%= Model.Property(column) %>"<%= Web.ValueKind(model, column) == "Text" ? "" : " Kind=\"ValueKind." + Web.ValueKind(model, column) + "\"" %><%= Web.KindOf(model, column) is Web.Kind.Decimal or Web.Kind.Money && Web.Scale(column) > 0 ? " Scale=\"" + Web.Scale(column) + "\"" : "" %><%= lookup != null ? " Lookup=\"" + Web.LookupField(lookup) + "\"" : "" %> />
 <% } %>
     </Columns>
 </ListView>

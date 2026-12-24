@@ -81,10 +81,15 @@ function Form({ table, row: read, onReload }: { table: Table; row?: Row; onReloa
     setProblem(undefined);
     const built = buildRequest(table, values, row && { row, values: initial }, defaults);
     if (!built.request) {
+      // what only the request's schema finds goes beside its field too, and what's about no field here above the form
+      setServer(Object.fromEntries(fields.filter((field) => !checks[field.name] && fieldEntry(built.errors, field.name)).map((field) => [field.name, built.errors[field.name]])));
+      const others = Object.entries(built.errors).filter(([name]) => !fields.some((field) => field.name === name));
+      if (others.length) setProblem({ title: editing ? "Couldn't save the changes." : `Couldn't create the ${table.singular.toLowerCase()}.`, detail: others.map(([name, message]) => `${name}: ${message}`).join(" ") });
       const first = fields.find((field) => fieldEntry(built.errors, field.name));
       if (first) document.getElementById(`field-${table.name}-${first.name}`)?.focus();
       return;
     }
+    setServer({});
     setSaving(true);
     try {
       let saved: Row;

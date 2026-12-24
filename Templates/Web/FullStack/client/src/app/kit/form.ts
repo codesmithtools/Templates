@@ -132,13 +132,15 @@ export function fromFormValue(field: Field, value: FormValue, creating = false, 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** What's wrong with a list's item (undefined: nothing). */
+/** What's wrong with a list's item (undefined: nothing). None ("") is an item a list may have, and NaN a number a
+ * floating-point one's may be. */
 function checkItem(field: Field, item: string): string | undefined {
+  if (item === "") return undefined;
   if (field.options) return field.options.includes(item) ? undefined : "isn't one of its values.";
   const clean = item.trim().replace(/[,\s]/g, "");
   switch (field.items) {
     case "integer": return /^[-+]?\d+$/.test(clean) ? undefined : "isn't a whole number.";
-    case "decimal": return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(clean) ? undefined : "isn't a number.";
+    case "decimal": return /^[-+]?(\d+\.?\d*|\.\d+)$/.test(clean) || (!field.exact && /^(NaN|-?Infinity)$/.test(clean)) ? undefined : "isn't a number.";
     case "uuid": return uuidPattern.test(item.trim()) ? undefined : "isn't a GUID.";
     default: return undefined;
   }
@@ -243,7 +245,8 @@ export function buildRequest(table: Table, values: Record<string, FormValue>, fr
   }
   const schema: z.ZodType | undefined = editing ? table.update : table.create;
   if (schema) {
-    const parsed = schema.safeParse(request);
+    // its own properties only: a field named constructor that isn't sent would be every object's
+    const parsed = schema.safeParse(Object.assign(Object.create(null), request));
     if (!parsed.success)
       for (const issue of parsed.error.issues) {
         const name = String(issue.path[0] ?? "");

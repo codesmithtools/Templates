@@ -20,6 +20,11 @@ public static class Web
     /// <summary>One of them: Order, Line item.</summary>
     public static string Singular(TableSchema table) => Words(NameWords.Entity(table));
 
+    /// <summary>An object, or a list of them, as the pages write it: its name, with its namespace in front where a
+    /// namespace the pages are in has it (Shop, in Shop.Web; Pages, a site's).</summary>
+    public static string Object(string name, string space) =>
+        (space + ".Business.Web.Components.Pages").Split('.').Contains(name) ? space + ".Business." + name : name;
+
     public static string ListPage(TableSchema table) => Model.GiveWay(table, Model.Class(table) + "ListPage", Model.Class(table) + "RowsPage");
     public static string EditPage(TableSchema table) => Model.GiveWay(table, Model.Class(table) + "EditPage", Model.Class(table) + "EditorPage");
     public static string Grid(TableSchema table) => Model.GiveWay(table, Model.ChildList(table) + "Grid", Model.ChildList(table) + "RowsGrid");
@@ -141,6 +146,11 @@ public static class Web
         }
         return null;
     }
+
+    /// <summary>What a column that picks from a list is called, in the list, its filter and the editor: its role, its name's
+    /// words without the ID (BillToId: Bill to; CategoryId: Category).</summary>
+    public static string LookupLabel(ColumnSchema column) =>
+        Model.Friendly(column) is var label && label.EndsWith(" ID") ? label[..^3] : label;
 
     /// <summary>A lookup's field in a page: _categories.</summary>
     public static string LookupField(TableSchema table) => "_" + Camel(Names.Set(table));
@@ -291,8 +301,8 @@ public static class Web
         switch (kind)
         {
             case Web.Kind.Lookup:
-                if (Model.Friendly(column).EndsWith(" ID"))
-                    attributes.Insert(1, "Label=\"" + Model.Friendly(column)[..^3] + "\"");
+                if (Model.Friendly(column) != LookupLabel(column))
+                    attributes.Insert(1, "Label=\"" + LookupLabel(column) + "\"");
                 attributes.Add("Items=\"" + Web.LookupField(Web.LookupOf(model, column)) + "\"");
                 return "<LookupField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Integer:

@@ -132,6 +132,10 @@ public static class Names
         "ApplicationContext", "BusinessBase", "BusinessListBase", "BusinessRule", "BusinessRules", "CommandBase", "DataPortal", "PropertyInfo",
         "ReadOnlyBase", "ReadOnlyListBase", "Rule", "Utilities", "ViewModel",
         "Validator", "ValidationException",
+        // found by building the samples with a table for each name their code sees
+        "BitArray", "ConcurrencyException", "DataNotFoundException", "DbException", "DeleteBehavior", "EfCore", "IDbContextTransaction",
+        "IEndpointRouteBuilder", "IHostEnvironment", "ITransaction", "ITransactions", "JsonNumberHandling", "JsonNumberHandlingAttribute", "MaxLengthAttribute",
+        "ProblemHttpResult", "RangeAttribute", "RequiredAttribute",
     };
     private static readonly Dictionary<string, bool> Seen = new Dictionary<string, bool>();
 
@@ -212,13 +216,15 @@ public static class Names
     /// <summary>
     /// The property's C# type: the column's (GetCSharpTypeName), except that a foreign key's column has the type of the
     /// key it refers to (an SQLite integer key is a long; the column referring to it may say int), and that key's of the
-    /// one it refers to in turn.
+    /// one it refers to in turn. An array's items may be null, as any of PostgreSQL's may: int?[] (string[] says nothing
+    /// of its items).
     /// </summary>
     public static string Type(ColumnSchema column)
     {
         var source = Source(column);
         if (source == column)
-            return column.GetCSharpTypeName();
+            return column.GetClrType(TypeMapping.Modern).GetElementType() is { IsValueType: true } && ClrType(column) != typeof(byte[])
+                ? column.GetCSharpTypeName().Replace("[]", "?[]") : column.GetCSharpTypeName();
         string referenced = source.GetCSharpTypeName().TrimEnd('?');
         return column.AllowDBNull ? referenced + "?" : referenced;
     }
@@ -635,8 +641,8 @@ public static class Names
     }
 
     /// <summary>A column type EF Core has to be told, where its provider's own for the property's type isn't the column's:
-    /// json and jsonb (a string would be sent as text); money, SQL Server's datetime (a datetime2 isn't equal to one, so
-    /// a key of it isn't found), text and xml; and PostgreSQL's timestamp and timetz (Npgsql's DateTime is timestamptz),
+    /// json, jsonb and xml (a string would be sent as text); money, SQL Server's datetime (a datetime2 isn't equal to one, so
+    /// a key of it isn't found) and text; and PostgreSQL's timestamp and timetz (Npgsql's DateTime is timestamptz),
     /// bit(n) (a bool is boolean, a BitArray bit varying) and an enum or another type of its own (a string is text).</summary>
     public static string ColumnType(ColumnSchema column)
     {
@@ -652,6 +658,8 @@ public static class Names
         var type = column.GetClrType(TypeMapping.Modern);
         if ((column.NativeType == "timestamp" || column.NativeType == "timestamp without time zone") && type == typeof(DateTime))
             return "timestamp without time zone";
+        if (column.NativeType == "xml")
+            return "xml";
         if (column.NativeType == "timetz" || column.NativeType == "time with time zone")
             return "time with time zone";
         if (column.NativeType == "bit")

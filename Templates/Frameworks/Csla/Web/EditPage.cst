@@ -13,7 +13,7 @@
 <%@ Assembly Src="Web.cs" %>
 <%
     var model = Model.Of(Table.Database, Exclude, Children);
-    string name = Model.Class(Table);
+    string name = Web.Object(Model.Class(Table), Namespace);
     string page = Web.EditPage(Table);
     string route = Web.Route(Table);
     var key = Model.Key(Table);

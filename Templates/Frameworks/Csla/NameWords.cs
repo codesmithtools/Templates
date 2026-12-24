@@ -97,21 +97,24 @@ public static class NameWords
         return Label(property);
     }
 
-    /// <summary>A table's entity for its labels: its name's words, singular (lineitem: LineItem), else Names.Entity's.</summary>
+    /// <summary>A table's entity for its labels: its name's words, singular (lineitem: LineItem), else Names.Entity's,
+    /// without the Entity that only the code needs (Task's TaskEntity: Task).</summary>
     public static string Entity(TableSchema table)
     {
         string entity = Names.Entity(table);
+        string plain = StringUtil.ToSingular(StringUtil.ToPascalCase(table.Name));
+        if (entity.EndsWith(plain + "Entity", StringComparison.Ordinal))
+            entity = entity.Substring(0, entity.Length - "Entity".Length);
         string pascal = Pascal(table.Name, table.Database);
         if (pascal == null)
             return entity;
         // with the owner's name in front, where Names.Entity puts it
-        string plain = StringUtil.ToSingular(StringUtil.ToPascalCase(table.Name));
         string words = StringUtil.ToSingular(pascal);
         return entity.EndsWith(plain, StringComparison.Ordinal) ? entity.Substring(0, entity.Length - plain.Length) + words : words;
     }
 
     /// <summary>A table's set for its labels: its entity's plural (LineItems).</summary>
-    public static string Set(TableSchema table) => Pascal(table.Name, table.Database) == null ? Names.Set(table) : StringUtil.ToPlural(Entity(table));
+    public static string Set(TableSchema table) => Entity(table) is var entity && entity == Names.Entity(table) ? Names.Set(table) : StringUtil.ToPlural(entity);
 
     // The database's words: the common ones, the parts of its names with case (ShipCity: ship, city), and its names in
     // one case that don't split (city, supplier; a table's singular and plural too), shortest first.

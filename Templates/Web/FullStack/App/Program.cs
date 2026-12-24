@@ -12,6 +12,8 @@ builder.Services.AddDbContext<PetShopContext>(options =>
 builder.Services.AddPetShopApi(); // request validation, problem details and the OpenAPI document
 
 var app = builder.Build();
+if (!app.Environment.IsDevelopment())
+    app.UseExceptionHandler(); // an error's answer is a problem too, without its details
 app.UseStatusCodePages();
 app.UsePetShopApi(); // a request it can't read is a 400 that names the field
 app.UseStaticFiles();
