@@ -2,6 +2,7 @@
 <%@ Property Name="Table" Type="SchemaExplorer.TableSchema" Description="The table." %>
 <%@ Property Name="Namespace" Type="System.String" Default="MyApp.Data" %>
 <%@ Property Name="Exclude" Type="System.String" Default="" Optional="True" Description="Tables left out (the master's Exclude): no navigation to them." %>
+<%@ Property Name="PreserveNetworkPrefixes" Type="System.Boolean" Default="False" Optional="True" Description="Use NpgsqlInet for PostgreSQL inet columns." %>
 <%@ Assembly Name="SchemaExplorer" %>
 <%@ Import Namespace="SchemaExplorer" %>
 <%@ Import Namespace="System.Linq" %>
@@ -20,15 +21,18 @@ public partial class <%= Names.Entity(Table) %>
 <% foreach (ColumnSchema column in Table.Columns) { if (!Names.Mapped(column)) { %>
     // <%= Names.Property(column) %> (<%= column.NativeType %>): <%= Names.Unmapped(column) %>
 <% continue; } string property = Names.Property(column); bool backing = Names.NeedsBackingField(column);
+   string type = PreserveNetworkPrefixes ? Names.EntityType(column) : Names.Type(column);
    if (backing) { %>
-    private <%= Names.Type(column) %>? _<%= property %>;
+    private <%= type %>? _<%= property %>;
 <% } if (Names.Comment(column.Description).Length > 0) { %>
     /// <summary><%= Names.Comment(column.Description) %></summary>
 <% } %>
 <% if (backing) { %>
-    public <%= Names.Type(column) %> <%= property %> { get => _<%= property %> ?? default; set => _<%= property %> = value; }
+    public <%= type %> <%= property %> { get => _<%= property %> ?? default; set => _<%= property %> = value; }
+<% } else if (type == "NpgsqlTypes.NpgsqlInet") { %>
+    public <%= type %> <%= property %> { get; set; }
 <% } else { %>
-    public <%= Names.Required(column) %><%= Names.Type(column) %> <%= property %> { get; set; }<%= Names.Initial(column) %>
+    public <%= Names.Required(column) %><%= type %> <%= property %> { get; set; }<%= Names.Initial(column) %>
 <% } %>
 <% } %>
 <% foreach (TableKeySchema key in Table.ForeignKeys) { if (!Names.Related(key, Exclude)) continue; %>

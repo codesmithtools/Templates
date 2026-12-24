@@ -209,7 +209,7 @@ What the app does with what a schema has. `cs generate` warns of each of these i
 | A table named like a type FullStack generates (`ProductResponse`, `SaveProblem`, `ProductConfiguration`) | Works: the generated type gives way (`ProductResponseRecord`). |
 | An enum (MySQL's `ENUM`, PostgreSQL's), MySQL's `SET` | A select (a SET: its values to pick from); the API checks the value (400). |
 | A PostgreSQL array (`text[]`, `int[]`, an enum's) | A list in JSON, and a list's input. An item may be `null`. An array of two dimensions can't be read (see below). |
-| PostgreSQL's `inet`, `macaddr` | Text in JSON (`"10.0.0.1"`, `"08:00:2b:01:02:03"`). An `inet`'s network (`/24`) isn't shown, and a new value has none. |
+| PostgreSQL's `inet`, `macaddr`, `macaddr8` | Text in JSON (`"10.0.0.1/24"`, `"08:00:2b:01:02:03"`). The entity uses NpgsqlInet to keep the network prefix. |
 | `xml` | Text; the database checks that it's XML. |
 | A `float` or `double` that isn't finite (PostgreSQL, SQLite) | `"NaN"`, `"Infinity"` or `"-Infinity"` in JSON; the client's is a number. |
 | A value .NET has none for: an `interval` of a month or more, a date before the year 1, MySQL's `0000-00-00`, a number of more digits than a `decimal`, an array of two dimensions | That row can't be read, nor a page of the list with it: a 500 that names the table and column. Only in Development does the response include the key and value. Other pages and tables work. |

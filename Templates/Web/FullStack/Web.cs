@@ -452,7 +452,9 @@ public static class Web
         };
 
     /// <summary>A record's property's type: the column's, but text for a bit string.</summary>
-    public static string ApiType(ColumnSchema column) => BitString(column) != null ? (column.AllowDBNull ? "string?" : "string") : Names.Type(column);
+    public static string ApiType(ColumnSchema column) => BitString(column) != null ? (column.AllowDBNull ? "string?" : "string") : Names.EntityType(column);
+
+    public static bool RequiredMember(ColumnSchema column) => Names.Required(column) != "" && !IsValueType(column);
 
     /// <summary>The record's value of a column, from the entity's (entity.Flags): a bit string's as text.</summary>
     public static string FromEntity(ColumnSchema column, string value, string api)
@@ -606,7 +608,7 @@ public static class Web
     public static string Filter(ColumnSchema column) => ParameterNames(column.Table).Filters[column];
 
     /// <summary>Whether a column's C# type is a value type (int, not string): a nullable one is read with .Value.</summary>
-    public static bool IsValueType(ColumnSchema column) => !IsArray(column) && Names.ClrType(column).IsValueType;
+    public static bool IsValueType(ColumnSchema column) => !IsArray(column) && (Names.ClrType(column).IsValueType || Names.ClrType(column) == typeof(System.Net.IPAddress));
 
     /// <summary>What escapes the search's text for LIKE (its wildcards, and SQL Server's [), with ! as the escape: a
     /// character that's plain in every dialect's string literals (MySQL's provider wrote \ as ESCAPE '\', which MySQL

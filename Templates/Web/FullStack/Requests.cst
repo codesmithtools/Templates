@@ -56,13 +56,11 @@ public static partial class <%= ApiName %>Api
 <% if (floats) { %>
             options.SerializerOptions.NumberHandling |= JsonNumberHandling.AllowNamedFloatingPointLiterals; // "NaN", "Infinity"
 <% } if (addresses) { %>
-            // (.NET reads 10.1 as 10.0.0.1, and 010.0.0.1 as 8.0.0.1)
-            options.SerializerOptions.Converters.Add(new TextConverter<System.Net.IPAddress>(address => address.ToString(),
-                text => System.Net.IPAddress.Parse(text) is var address && (text.Contains(':') || address.ToString() == text) ? address : throw new FormatException()));
+            options.SerializerOptions.Converters.Add(new TextConverter<NpgsqlTypes.NpgsqlInet>(address => address.ToString(), ParseInet));
 <% } if (macs) { %>
             options.SerializerOptions.Converters.Add(new TextConverter<System.Net.NetworkInformation.PhysicalAddress>(
                 address => Convert.ToHexStringLower(address.GetAddressBytes()).Chunk(2).Aggregate("", (text, part) => text + (text == "" ? "" : ":") + new string(part)),
-                System.Net.NetworkInformation.PhysicalAddress.Parse));
+                text => System.Net.NetworkInformation.PhysicalAddress.Parse(text.Replace(':', '-'))));
 <% } %>
         });
 <% } %>
@@ -70,7 +68,7 @@ public static partial class <%= ApiName %>Api
         {
 <% if (addresses || macs) { %>
             // what's written as text (TextConverter)
-            if (<%= string.Join(" || ", new[] { addresses ? "context.JsonTypeInfo.Type == typeof(System.Net.IPAddress)" : null, macs ? "context.JsonTypeInfo.Type == typeof(System.Net.NetworkInformation.PhysicalAddress)" : null }.Where(t => t != null)) %>)
+            if (<%= string.Join(" || ", new[] { addresses ? "context.JsonTypeInfo.Type == typeof(NpgsqlTypes.NpgsqlInet)" : null, macs ? "context.JsonTypeInfo.Type == typeof(System.Net.NetworkInformation.PhysicalAddress)" : null }.Where(t => t != null)) %>)
                 schema.Type = JsonSchemaType.String | (schema.Type ?? 0) & JsonSchemaType.Null;
 <% } %>
             // a property that has to be sent is nullable in C#, to know it wasn't, and one that can't be null is too; not
@@ -88,6 +86,21 @@ public static partial class <%= ApiName %>Api
         return services;
     }
 
+<% if (addresses) { %>
+    private static NpgsqlTypes.NpgsqlInet ParseInet(string text)
+    {
+        var parts = text.Split('/', 2);
+        // IPAddress also accepts shorthand and octal IPv4, where 010.0.0.1 means 8.0.0.1.
+        if (!System.Net.IPAddress.TryParse(parts[0], out var ip) || !parts[0].Contains(':') && ip.ToString() != parts[0])
+            throw new FormatException();
+        if (parts.Length == 1)
+            return new NpgsqlTypes.NpgsqlInet(ip);
+        if (!byte.TryParse(parts[1], out byte prefix) || prefix > ip.GetAddressBytes().Length * 8)
+            throw new FormatException();
+        return new NpgsqlTypes.NpgsqlInet(ip, prefix);
+    }
+
+<% } %>
     /// <summary>A request the API can't read (JSON that isn't, text for a number, a number that's too large) is a 400 that
     /// says so, and names the field; and a value of the database's it can't is a 500 that says which. Before the endpoints.</summary>
     public static IApplicationBuilder Use<%= ApiName %>Api(this IApplicationBuilder app)
@@ -349,7 +362,7 @@ public static partial class <%= ApiName %>Api
         if (type == typeof(BitArray))
             return "It takes 0s and 1s.";
 <% if (addresses) { %>
-        if (type == typeof(System.Net.IPAddress))
+        if (type == typeof(NpgsqlTypes.NpgsqlInet))
             return "It takes an IP address, like 192.0.2.1 or 2001:db8::1.";
 <% } if (macs) { %>
         if (type == typeof(System.Net.NetworkInformation.PhysicalAddress))
@@ -361,7 +374,7 @@ public static partial class <%= ApiName %>Api
 
 <% if (addresses || macs) { %>
 /// <summary>A type JSON has no form of its own for, as text.</summary>
-internal sealed class TextConverter<T>(Func<T, string> write, Func<string, T> read) : JsonConverter<T> where T : class
+internal sealed class TextConverter<T>(Func<T, string> write, Func<string, T> read) : JsonConverter<T>
 {
     public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {

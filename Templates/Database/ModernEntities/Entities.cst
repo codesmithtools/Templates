@@ -32,6 +32,7 @@ private void Generate()
     {
         var entity = Create<EntityTemplate>();
         entity.Table = table;
+        entity.PreserveNetworkPrefixes = true;
         entity.Namespace = Namespace;
         entity.Exclude = Exclude;
         string file = Path.Combine(OutputDirectory, Names.Entity(table) + ".cs");

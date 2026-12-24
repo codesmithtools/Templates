@@ -123,20 +123,20 @@ public sealed record <%= create %>
         var entity = new <%= entityType %>
         {
 <% foreach (ColumnSchema column in Names.Columns(Table)) { string property = Names.Property(column); %>
-<% if (!Web.Creates(Table).Contains(column)) { if (Names.Required(column) != "") { %>
+<% if (!Web.Creates(Table).Contains(column)) { if (Web.RequiredMember(column)) { %>
             <%= property %> = null!, // the database's
 <% } } else if (Web.CreateDefault(column) != null) { %>
             <%= property %> = <%= property %><%= !column.AllowDBNull && !Web.IsValueType(column) ? "!" : "" %>,
 <% } else if (!Web.Optional(column)) { %>
             <%= property %> = <%= Web.Given(column, property, api) %>,
-<% } else if (Names.Required(column) != "" && Web.IsArray(column)) { %>
+<% } else if (Web.RequiredMember(column) && Web.IsArray(column)) { %>
             <%= property %> = <%= property %> ?? <%= Names.ArrayDefault(column) %>, // the database's default: EF Core never leaves a required list to it
-<% } else if (Names.Required(column) != "") { %>
+<% } else if (Web.RequiredMember(column)) { %>
             <%= property %> = <%= Web.EntityValue(column, property, api) %>!, // null: the database's default
 <% } %>
 <% } %>
         };
-<% foreach (ColumnSchema column in Web.Creates(Table).Where(c => Web.Optional(c) && Names.Required(c) == "" && Web.CreateDefault(c) == null)) { string property = Names.Property(column); %>
+<% foreach (ColumnSchema column in Web.Creates(Table).Where(c => Web.Optional(c) && !Web.RequiredMember(c) && Web.CreateDefault(c) == null)) { string property = Names.Property(column); %>
         if (<%= property %> != null)
             entity.<%= property %> = <%= Web.EntityValue(column, property + (Web.BitString(column) == null && Web.IsValueType(column) ? ".Value" : ""), api) %>;
 <% } %>

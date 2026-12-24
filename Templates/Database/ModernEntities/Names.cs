@@ -230,6 +230,17 @@ public static class Names
         return column.AllowDBNull ? referenced + "?" : referenced;
     }
 
+    // NpgsqlInet keeps the network prefix that IPAddress loses. The Csla business objects use the
+    // provider-independent IPAddress, so only the EF master chooses this type.
+    public static string EntityType(ColumnSchema column) => Type(column) switch
+    {
+        "System.Net.IPAddress" => "NpgsqlTypes.NpgsqlInet",
+        "System.Net.IPAddress?" => "NpgsqlTypes.NpgsqlInet?",
+        "System.Net.IPAddress[]" => "NpgsqlTypes.NpgsqlInet?[]",
+        "System.Net.IPAddress[]?" => "NpgsqlTypes.NpgsqlInet?[]?",
+        var type => type,
+    };
+
     /// <summary>The property's .NET type, not nullable (Type's).</summary>
     public static Type ClrType(ColumnSchema column) => Source(column).GetClrType(TypeMapping.Modern);
 
@@ -659,8 +670,8 @@ public static class Names
         var type = column.GetClrType(TypeMapping.Modern);
         if ((column.NativeType == "timestamp" || column.NativeType == "timestamp without time zone") && type == typeof(DateTime))
             return "timestamp without time zone";
-        if (column.NativeType == "xml")
-            return "xml";
+        if (native is "xml" or "xml[]" or "macaddr8" or "macaddr8[]")
+            return native;
         if (column.NativeType == "timetz" || column.NativeType == "time with time zone")
             return "time with time zone";
         if (column.NativeType == "bit")
