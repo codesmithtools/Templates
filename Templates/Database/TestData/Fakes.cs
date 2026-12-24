@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using CodeSmith.Engine;
 using SchemaExplorer;
 
@@ -14,8 +15,44 @@ public static class Fakes
     /// <summary>The builder's class: OrderBuilder.</summary>
     public static string Builder(TableSchema table) => Names.Entity(table) + "Builder";
 
-    /// <summary>The builder's property on TestData: the record's plural (Orders, Categories).</summary>
-    public static string Builders(TableSchema table) => StringUtil.ToPlural(Names.Entity(table));
+    /// <summary>The record's type, as the builders and tests write it: its name, with its namespace in front where the
+    /// name is something else there: a type they import (Bogus's DataSet), one of theirs, or a namespace (Data, in
+    /// PetShop.Tests).</summary>
+    public static string Record(TableSchema table, string space, string dataSpace)
+    {
+        string name = Names.Entity(table);
+        return Used.Contains(name) || (space + "." + dataSpace).Split('.').Contains(name) || table.Database.Tables.Cast<TableSchema>().Any(t => Builder(t) == name || Tests(t) == name)
+            ? dataSpace + "." + name : name;
+    }
+
+    // found by building the tests with a table for each name they see
+    private static readonly HashSet<string> Used = new HashSet<string>
+    {
+        "Dapper", "DatabaseTest", "DataSet", "EventWaitHandleAcl", "Fake", "IAsyncLifetime", "IServiceProvider", "Microsoft", "MutexAcl", "Parallel",
+        "ParallelLoopResult", "ParallelLoopState", "SemaphoreAcl", "SequencePosition", "System", "TestContext", "TestData", "UriTypeConverter", "Xunit",
+    };
+
+    /// <summary>The variable a row is in: the record's name (order), or changeRow where the builders and tests have a
+    /// variable of that name.</summary>
+    public static string Row(TableSchema table) =>
+        Names.Parameter(Names.Entity(table)) is var name && name is "change" or "changed" or "repository" ? name + "Row" : name;
+
+    /// <summary>The builder's property on TestData: the record's plural (Orders, Categories), or OrderRows where TestData or
+    /// another table has that name.</summary>
+    public static string Builders(TableSchema table) => BuilderNames.GetValue(table.Database.Tables, tables =>
+    {
+        var taken = new HashSet<string> { "Connection", "ReuseParents", "Seed", "TestData", "Today" };
+        return tables.Cast<TableSchema>().ToDictionary(t => (t.Owner, t.Name), t =>
+        {
+            string name = StringUtil.ToPlural(Names.Entity(t));
+            for (int i = 1; !taken.Add(name); i++)
+                name = Names.Entity(t) + "Rows" + (i > 1 ? i.ToString() : "");
+            return name;
+        });
+    })[(table.Owner, table.Name)];
+
+    private static readonly ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), string>> BuilderNames =
+        new ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), string>>();
 
     /// <summary>The test class: OrderRepositoryTests.</summary>
     public static string Tests(TableSchema table) => Names.Repository(table) + "Tests";
@@ -78,7 +115,7 @@ public static class Fakes
             .ToList();
         var parents = new List<Parent>();
         // names the builder's methods use themselves: their parameters, locals and fields, and the row's
-        var taken = new HashSet<string> { "change", "cancellationToken", "data", "random", "repository", "rows", Names.Parameter(Names.Entity(table)) };
+        var taken = new HashSet<string> { "change", "cancellationToken", "data", "random", "repository", "rows", Row(table) };
         if (Names.GeneratedKey(table) is ColumnSchema newKey)
             taken.Add(Names.Parameter(Names.Property(newKey)));
         foreach (var key in keys)

@@ -11,8 +11,8 @@
 <%@ Assembly Src="Fakes.cs" %>
 <%
     // the names and keys the tests are made of
-    string entity = Names.Entity(Table);
-    string row = Names.Parameter(entity);
+    string entity = Fakes.Record(Table, Namespace, DataNamespace);
+    string row = Fakes.Row(Table);
     string repository = Names.Repository(Table);
     string builder = "Data." + Fakes.Builders(Table);
     var key = Names.Key(Table);
