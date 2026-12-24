@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Value } from "./cells.tsx";
 import { appName, fieldNamed, resolve } from "./config.ts";
 import { invalidateTable, setQueryData, useQuery, useReferences } from "./data.ts";
-import { formatCount, formatInteger, fromText, isNumeric, keyOf, keyText, rowLabel, rowPath } from "./format.ts";
+import { formatCount, formatInteger, fromText, isNumeric, keyOf, rowLabel, rowPath, sameRow } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { confirm, toast } from "./overlays.tsx";
 import { navigate, useLocation, withSearch } from "./router.tsx";
@@ -123,7 +123,7 @@ export function ListPage(props: PageProps & { table: Table }) {
 
   const remove = (row: Row) => deleteRow(table, row, {
     // gone from the list at once; back where it was if the database refuses
-    before: () => setQueryData<Paged<Row>>(queryKey, (data) => data && { ...data, items: data.items.filter((item) => keyText(table, item) !== keyText(table, row)), total: data.total - 1 }),
+    before: () => setQueryData<Paged<Row>>(queryKey, (data) => data && { ...data, items: data.items.filter((item) => !sameRow(table, item, row)), total: data.total - 1 }),
   });
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -216,7 +216,7 @@ export function ListPage(props: PageProps & { table: Table }) {
               {rows.map((row, i) => {
                 const path = keyed ? rowPath(table, row) : undefined;
                 return (
-                  <tr key={keyText(table, row) || i} data-row={i} className={cx(path && "is-link", i === active && "is-active")}
+                  <tr key={path ?? i} data-row={i} className={cx(path && "is-link", i === active && "is-active")}
                     onClick={(event) => {
                       if (!path || (event.target as HTMLElement).closest("a, button")) return;
                       if (event.metaKey || event.ctrlKey) window.open(path, "_blank");

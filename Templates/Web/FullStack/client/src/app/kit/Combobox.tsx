@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useReferenced } from "./data.ts";
 import { fieldNamed } from "./config.ts";
-import { fromText, keyText, lower, rowLabel } from "./format.ts";
+import { fromText, keyText, lower, rowLabel, rowPath } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { errorText } from "./ListPage.tsx";
 import type { InputProps, Paged, Row, Table } from "./types.ts";
@@ -152,7 +152,7 @@ export function Combobox({ id, field, target, column, value, onChange, invalid, 
             const key = keyText(target, row);
             return (
               <li
-                key={key}
+                key={rowPath(target, row)}
                 id={`${listId}-${i}`}
                 data-index={i}
                 role="option"

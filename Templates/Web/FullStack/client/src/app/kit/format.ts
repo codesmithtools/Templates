@@ -126,6 +126,11 @@ export function keyText(table: Table, row: Row): string {
   return table.key.map((name) => String(row[name] ?? "")).join(" · ");
 }
 
+/** Compare the parts themselves. A text key can contain the separator used to display composite keys. */
+export function sameRow(table: Table, left: Row, right: Row): boolean {
+  return table.key.every((name) => String(left[name]) === String(right[name]));
+}
+
 /** What a row is shown by: its display fields (Pelican; Adam Barr), or its key (#1001 for a number). */
 export function rowLabel(table: Table, row: Row): string {
   const shown = table.display.map((name) => row[name]).filter((value) => value !== null && value !== undefined && value !== "").join(" ");

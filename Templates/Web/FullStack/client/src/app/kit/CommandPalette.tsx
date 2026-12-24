@@ -78,7 +78,7 @@ export function CommandPalette({ onClose, extra = [] }: { onClose: () => void; e
     extra.forEach((command, i) => matches(command.label) && all.push({ ...command, id: "extra:" + i }));
     for (const { table, rows } of found)
       for (const row of rows)
-        all.push({ id: `row:${table.name}:${keyText(table, row)}`, group: `${table.title}`, icon: table.icon, label: rowLabel(table, row), hint: keyText(table, row), run: table.key.length ? go(rowPath(table, row)) : go(`/${table.name}?q=${encodeURIComponent(text.trim())}`) });
+        all.push({ id: `row:${rowPath(table, row)}`, group: `${table.title}`, icon: table.icon, label: rowLabel(table, row), hint: keyText(table, row), run: table.key.length ? go(rowPath(table, row)) : go(`/${table.name}?q=${encodeURIComponent(text.trim())}`) });
     return all;
   }, [query, found]);
 
