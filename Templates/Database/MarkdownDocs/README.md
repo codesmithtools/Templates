@@ -37,6 +37,13 @@ side by side. GitHub ignores Mermaid's older `layoutDirection` setting.
 | `codesmith.json` | `langVersion: "latest"` for the templates' own code; warnings reported. |
 | `MarkdownDocs.csp` | Generates from the PetShop sample database in this folder (`PetShop.db3`, SQLite). |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="MarkdownDocs/Docs.cs" /></ItemGroup>
+```
+
 To document your own database, change the data source in `MarkdownDocs.csp` (or pick one in VS Code's Template
 Properties), and `OutputDirectory` to a folder of your repository (`docs/database`).
 

@@ -41,6 +41,13 @@ dotnet run --project App
 | `App/` | A console app that compiles `Generated/` and runs it: it reads `PetShop.db3`, and writes to a copy in memory. |
 | `App/SqliteTypes.cs` | Dapper type handlers for what SQLite stores loosely: decimals (as `REAL` or `INTEGER`) and dates (as text). |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="DapperRepositories/App/**;DapperRepositories/Names.cs" /></ItemGroup>
+```
+
 For IntelliSense in `Names.cs`, run `cs new code-project` here (an editor-only `CodeSmith.Templates.csproj`).
 
 To use your own database, change the data source in `Repositories.csp` (or pick one in the editor's property grid), and

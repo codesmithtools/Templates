@@ -67,6 +67,13 @@ Core's, for its provider for that database (`UseSqlServer`, `UseNpgsql`, `UseMyS
 | `codesmith.json` | `langVersion: "latest"` for the templates' own code; warnings reported. |
 | `Entities.csp` | Generates from the PetShop sample database in this folder (`PetShop.db3`, SQLite). |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="ModernEntities/Names.cs" /></ItemGroup>
+```
+
 For IntelliSense in `Names.cs`, run `cs new code-project` here (an editor-only `CodeSmith.Templates.csproj`).
 
 Run it from this folder:

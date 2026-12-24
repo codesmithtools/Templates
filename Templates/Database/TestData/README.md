@@ -102,6 +102,13 @@ classes of your own that derive from `DatabaseTest`.
 | `global.json` | `dotnet test` runs xUnit v3 on Microsoft.Testing.Platform. |
 | `Tests/SqliteTypes.cs` | Dapper type handlers for what SQLite stores loosely (the Dapper sample's). |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="TestData/Fakes.cs;TestData/Names.cs;TestData/Tests/**" /></ItemGroup>
+```
+
 To test your own database, change the data source in `TestData.csp`, the namespaces, and `DatabaseTest`, which says
 how a test gets its database: a copy of a SQLite file, or a database in a container, with a `TransactionScope` per test
 (`TransactionScopeAsyncFlowOption.Enabled`, made before the connection opens) that it doesn't complete, so the test's
