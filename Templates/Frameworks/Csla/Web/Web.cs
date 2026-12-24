@@ -346,8 +346,6 @@ public static class Web
         {
             case "long": return (":long", "long?", "");
             case "int": return (":int", "int?", "");
-            case "short": return (":int", "int?", "(short)");
-            case "byte": return (":int", "int?", "(byte)");
             case "Guid": return (":guid", "Guid?", "");
             case "decimal": return (":decimal", "decimal?", "");
             case "double": return (":double", "double?", "");

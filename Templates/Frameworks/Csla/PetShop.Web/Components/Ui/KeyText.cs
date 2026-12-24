@@ -15,6 +15,6 @@ public static class KeyText
     {
         string plain = (text ?? "").Trim().Replace('-', '+').Replace('_', '/').TrimEnd('=');
         bytes = new byte[plain.Length * 3 / 4];
-        return plain.Length > 0 && Convert.TryFromBase64String(plain.PadRight((plain.Length + 3) / 4 * 4, '='), bytes, out _);
+        return plain.Length > 0 && Convert.TryFromBase64String(plain.PadRight((plain.Length + 3) / 4 * 4, '='), bytes, out int written) && written == bytes.Length;
     }
 }

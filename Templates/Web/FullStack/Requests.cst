@@ -177,7 +177,7 @@ public readonly record struct <%= KeyBytes %>(byte[] Bytes)
     {
         string plain = (text ?? "").Replace('-', '+').Replace('_', '/').TrimEnd('=');
         var bytes = new byte[plain.Length * 3 / 4];
-        bool parsed = plain.Length > 0 && Convert.TryFromBase64String(plain.PadRight((plain.Length + 3) / 4 * 4, '='), bytes, out _);
+        bool parsed = plain.Length > 0 && Convert.TryFromBase64String(plain.PadRight((plain.Length + 3) / 4 * 4, '='), bytes, out int written) && written == bytes.Length;
         key = new(bytes);
         return parsed;
     }
