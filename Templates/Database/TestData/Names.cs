@@ -185,7 +185,7 @@ public static class Names
 
     /// <summary>The table's SQL name, with its schema unless that's the database's own default (SQL Server's dbo,
     /// PostgreSQL's public): main on SQL Server and dbo on PostgreSQL are schemas like any other. The default is said too
-    /// when another schema has a table of that name: which one a bare name means depends on who's connected.</summary>
+    /// when another schema has a table or view of that name: which one a bare name means depends on who's connected.</summary>
     public static string Table(TableSchema table)
     {
         string name = Quote(table.Database, table.Name);
@@ -203,7 +203,8 @@ public static class Names
     };
 
     private static bool InSeveralSchemas(TableSchema table) => SharedNames.GetValue(table.Database.Tables, tables => new HashSet<string>(
-        tables.Cast<TableSchema>().GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+        tables.Cast<SchemaObjectWithOwnerBase>().Concat(table.Database.Views.Cast<SchemaObjectWithOwnerBase>())
+            .GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Select(t => t.Owner).Distinct().Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase)).Contains(table.Name);
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, HashSet<string>> SharedNames =

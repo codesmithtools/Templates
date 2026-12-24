@@ -152,7 +152,7 @@ public static class Names
 
     /// <summary>The schema for ToTable, or null for the database's own default (SQL Server's dbo, PostgreSQL's public):
     /// main on SQL Server and dbo on PostgreSQL are schemas like any other. The default is said too when another schema
-    /// has a table of that name: which one a bare name means depends on who's connected.</summary>
+    /// has a table or view of that name: which one a bare name means depends on who's connected.</summary>
     public static string Schema(TableSchema table) =>
         string.IsNullOrEmpty(table.Owner) || table.Owner == DefaultSchema(table.Database) && !InSeveralSchemas(table) ? null : table.Owner;
 
@@ -166,7 +166,8 @@ public static class Names
     };
 
     private static bool InSeveralSchemas(TableSchema table) => SharedNames.GetValue(table.Database.Tables, tables => new HashSet<string>(
-        tables.Cast<TableSchema>().GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+        tables.Cast<SchemaObjectWithOwnerBase>().Concat(table.Database.Views.Cast<SchemaObjectWithOwnerBase>())
+            .GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Select(t => t.Owner).Distinct().Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase)).Contains(table.Name);
 
     private static readonly ConditionalWeakTable<TableSchemaCollection, HashSet<string>> SharedNames = new ConditionalWeakTable<TableSchemaCollection, HashSet<string>>();
