@@ -152,6 +152,13 @@ at. It's split at the words the schema knows (its tables' names, its other names
 | `App/` | The API's project and `Program.cs` (yours): the database, `AddPetShopApi()`, `UsePetShopApi()`, `MapPetShopApi()`, and the UI. |
 | `client/` | The client's and the UI's package (React, Zod, Vite, TypeScript), the UI's `index.html`, and what's yours in `src/`: `app/` and `example.ts`. |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="FullStack/App/**;FullStack/NameWords.cs;FullStack/Names.cs;FullStack/Ui.cs;FullStack/Web.cs" /></ItemGroup>
+```
+
 `Exclude` in `FullStack.csp` leaves tables out of every output: no entity, endpoints, client calls or pages
 (`sysdiagrams, __EFMigrationsHistory` by default: EF Core's migration history has no API to delete it with). Add
 yours, separated by commas; `*` and `?` match any characters (`aspnet_*`).

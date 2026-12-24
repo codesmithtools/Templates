@@ -28,6 +28,13 @@ each color, with its name, its light value and its dark value. Type a color or p
 | `codesmith.json` | Names the editor (`propertyEditors`), so the property grid loads it for the templates here. |
 | `Palette.csp` | A palette of eight colors, written to `Generated/palette.css`. |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="PropertyEditor/ColorPalette.cs" /></ItemGroup>
+```
+
 This replaces 8.x's CustomPropertiesSample (in `Legacy/Projects`). Its WinForms editors (`UITypeEditor`) don't run in
 9.0: the property grid is a web page in VS Code, and its editors are web components. Its types still work without
 them: an empty one has **Create** (its parameterless constructor), then its properties are set in a dialog (for 8.x's

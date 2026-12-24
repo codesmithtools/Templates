@@ -40,5 +40,12 @@ too), and so does a comment in each file.
 | `App/` | A console app that compiles the generated C#: it prints each category and parses a code back. |
 | `codesmith.json` | `langVersion: "latest"` for the templates' own code; warnings reported. |
 
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="LookupEnums/App/**;LookupEnums/Lookup.cs" /></ItemGroup>
+```
+
 For another table, change `<table>` and `output` in both of `LookupEnums.csp`'s property sets, or, in VS Code, pick
 one for `SourceTable` in Template Properties.
