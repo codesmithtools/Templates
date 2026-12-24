@@ -72,7 +72,7 @@ private void Group(string title, string anchor, IEnumerable<SchemaObjectWithOwne
 <div class="nav-top">
 <a class="nav-link<%= Active == "overview" ? " is-active\" aria-current=\"page" : "" %>" href="<%= Root %>index.html"><%= Icon("overview") %><span>Overview</span></a>
 <a class="nav-link" href="<%= Root %>index.html#diagram"><%= Icon("diagram") %><span>Diagram</span></a>
-<% if (site.IsSqlServer) { %>
+<% if (ShowServer && site.IsSqlServer) { %>
 <a class="nav-link<%= Active == "server" ? " is-active\" aria-current=\"page" : "" %>" href="<%= Root %>server.html"><%= Icon("server") %><span>Server</span></a>
 <% } %>
 </div>

@@ -25,7 +25,10 @@ without ` _`, and `NameOf`. Entities.cst keeps each C# `Metadata` member as writ
 [PLINQO's README](Frameworks/PLINQO/README.md#the-metadata-class). 8.x read these files as C# 3 and VB 9 only, and kept
 only the attributes.
 
-`Database/StoredProcedures` writes what 8.x wrote, mistakes too: for a table whose last column is a `rowversion`
-(`timestamp`), a procedure's parameters end with a comma before `AS`; a table whose columns are all its key gets an
-update with an empty `SET`; and names with quotes aren't escaped. Fix those procedures by hand, or generate them with
-a template of your own.
+`Database/StoredProcedures` writes what 8.x wrote where that ran, and SQL that runs where it didn't: columns the database
+sets itself (`rowversion`, identity, computed and period columns) aren't written, a table whose columns are all its key has
+no update procedure, names with quotes, brackets and spaces are escaped (`[Order Id]`'s parameter is `@Order_Id`), and a
+table with many columns has room for its dynamic SQL.
+
+A new PLINQO `.dbml` gets a connection string to fill in when its schema comes from a snapshot or SQL scripts instead of
+SQL Server: `cs generate` says so, and the one you put there is kept.

@@ -35,7 +35,7 @@ function Recent({ table, count }: { table: Table; count: number }) {
       <ul className="recent__list">
         {query.loading && !query.shown && [0, 1, 2, 3].map((i) => <li key={i} className="recent__row"><Skeleton width={28} height={28} radius={8} /><Skeleton width={`${35 + i * 9}%`} /></li>)}
         {rows.map((row) => (
-          <li key={keyText(table, row)}>
+          <li key={rowPath(table, row)}>
             <Link href={rowPath(table, row)} className="recent__row">
               <span className="recent__avatar" aria-hidden="true">{initials(rowLabel(table, row))}</span>
               <span className="recent__text">

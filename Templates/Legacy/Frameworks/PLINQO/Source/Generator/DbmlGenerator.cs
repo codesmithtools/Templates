@@ -1233,7 +1233,7 @@ namespace LinqToSqlShared.Generator
             StringBuilder builder = new StringBuilder();
             builder.Append(nativeType);
 
-            switch (nativeType.Trim().ToLower())
+            switch (nativeType.Trim().ToLowerInvariant())
             {
                 case "binary":
                 case "char":

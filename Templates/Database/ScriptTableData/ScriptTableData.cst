@@ -12,7 +12,7 @@
 <%@ Import Namespace="System.Linq" %>
 <%@ Import Namespace="System.Text" %>
 
-USE <%= Quote(SourceTable.Database.Name) %>
+<% CheckValues(); %>USE <%= Quote(SourceTable.Database.Name) %>
 GO
 
 -- The rows of <%= SourceTable.FullName %>, scripted by CodeSmith Generator. In one transaction: if a row can't be
@@ -25,7 +25,9 @@ DELETE FROM <%= TableName %>
 
 SET IDENTITY_INSERT <%= TableName %> ON
 <% } %>
-<% if (SourceTableData.Rows.Count > 0) { %>
+<% if (Columns.Count == 0) { foreach (DataRow row in SourceTableData.Rows) { %>
+INSERT INTO <%= TableName %> DEFAULT VALUES
+<% } } else if (SourceTableData.Rows.Count > 0) { %>
 
 INSERT INTO <%= TableName %> (
 	<% for (int i = 0; i < Columns.Count; i++) { %>
@@ -58,9 +60,10 @@ private DataTable SourceTableData
 	}
 }
 
-// The columns a script can insert into: not a computed column or a rowversion, which the database writes.
+// The columns a script can insert into: not a computed column, a rowversion or a temporal table's period, which the
+// database writes.
 private System.Collections.Generic.List<ColumnSchema> Columns =>
-	SourceTable.Columns.Cast<ColumnSchema>().Where(c => !Flag(c, "CS_IsComputed") && !IsRowVersion(c)).ToList();
+	SourceTable.Columns.Cast<ColumnSchema>().Where(c => !Flag(c, "CS_IsComputed") && !Flag(c, "CS_IsGeneratedAlways") && !IsRowVersion(c)).ToList();
 
 private bool HasIdentity => Columns.Any(c => Flag(c, "CS_IsIdentity"));
 
@@ -69,8 +72,19 @@ private string TableName => GetTableOwner() + Quote(SourceTable.Name);
 private static bool Flag(ColumnSchema column, string name) =>
 	bool.TryParse(Convert.ToString(column.ExtendedProperties[name]?.Value), out bool value) && value;
 
+// SQL Server's timestamp is bytes the database writes; any other database's is a date and time.
 private static bool IsRowVersion(ColumnSchema column) =>
-	column.NativeType.Equals("timestamp", StringComparison.OrdinalIgnoreCase) || column.NativeType.Equals("rowversion", StringComparison.OrdinalIgnoreCase);
+	(column.NativeType.Equals("timestamp", StringComparison.OrdinalIgnoreCase) || column.NativeType.Equals("rowversion", StringComparison.OrdinalIgnoreCase)) &&
+	column.GetClrType(TypeMapping.Modern) == typeof(byte[]);
+
+// The values T-SQL has no literal for stop it before it writes anything: the script starts with a DELETE.
+private void CheckValues()
+{
+	var problems = Columns.Where(c => SourceTableData.Rows.Cast<DataRow>().Any(row => TryLiteral(row[c.Name]) == null))
+		.Select(c => SourceTable.Name + "." + c.Name + " (" + c.NativeType + ")").ToList();
+	if (problems.Count > 0)
+		throw new NotSupportedException("T-SQL has no literal for the values of " + string.Join(", ", problems) + ", so no script is written. Convert them in Literal, or leave " + (problems.Count == 1 ? "the column" : "the columns") + " out in Columns (both in ScriptTableData.cst).");
+}
 
 // A name in T-SQL: [Order], [Bracket]]Name]
 public static string Quote(string name)
@@ -91,6 +105,12 @@ public string GetTableRowValues(DataRow row)
 // A value as a T-SQL literal, the same in any culture: 12.34, N'it''s', 1 (a bit), 0x0A0B, '2026-11-20T09:30:00.000'.
 public string Literal(object value)
 {
+	return TryLiteral(value) ?? throw new NotSupportedException("T-SQL has no literal for " + value + ".");
+}
+
+// The same, or null for a value T-SQL has no literal for: an array, a range, a time of more than a day, NaN.
+private string TryLiteral(object value)
+{
 	switch (value)
 	{
 		case null:
@@ -101,22 +121,67 @@ public string Literal(object value)
 		case byte[] bytes:
 			return "0x" + Convert.ToHexString(bytes);
 		case DateTime dateTime:
-			return "'" + dateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture) + "'";
+			return "'" + dateTime.ToString("yyyy-MM-dd'T'HH:mm:ss" + Fraction(dateTime.Ticks), CultureInfo.InvariantCulture) + "'";
 		case DateTimeOffset offset:
 			return "'" + offset.ToString("yyyy-MM-dd HH:mm:ss.fffffff zzz", CultureInfo.InvariantCulture) + "'";
+		case DateOnly date:
+			return "'" + date.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "'";
+		case TimeOnly time:
+			return "'" + time.ToString("HH:mm:ss" + Fraction(time.Ticks), CultureInfo.InvariantCulture) + "'";
 		case TimeSpan time:
-			return "'" + time.ToString("c", CultureInfo.InvariantCulture) + "'";
+			return time < TimeSpan.Zero || time >= TimeSpan.FromDays(1) ? null : "'" + time.ToString("c", CultureInfo.InvariantCulture) + "'";
+		case double number:
+			return double.IsFinite(number) ? number.ToString(CultureInfo.InvariantCulture) : null;
+		case float number:
+			return float.IsFinite(number) ? number.ToString(CultureInfo.InvariantCulture) : null;
 		case sbyte _: case byte _: case short _: case ushort _: case int _: case uint _: case long _: case ulong _:
-		case decimal _: case double _: case float _:
+		case decimal _:
 			return Convert.ToString(value, CultureInfo.InvariantCulture);
+		case string _: case char _: case Guid _:
+			return Text(Convert.ToString(value, CultureInfo.InvariantCulture));
 		default:
-			return "N'" + PrepareValue(Convert.ToString(value, CultureInfo.InvariantCulture)) + "'";
+			return null;
 	}
 }
 
-public string PrepareValue(string value)
+// A second's fraction: three digits, all a datetime takes, or seven where the value has more (datetime2(7)).
+private static string Fraction(long ticks)
 {
-	return value.Replace("'", "''").Replace("\r\n", "' + CHAR(13) + CHAR(10) + N'").Replace("\n", "' + CHAR(10) + N'");
+	return ticks % TimeSpan.TicksPerMillisecond == 0 ? ".fff" : ".fffffff";
+}
+
+// What can't stand in a literal as it is: a line's end (a tool that runs the script may change it, or take a line GO for
+// the batch's end), and $(, sqlcmd's variable.
+private static readonly (string Text, string Name, string Sql)[] Escapes =
+{
+	("\r", "CR", "CHAR(13)"), ("\n", "LF", "CHAR(10)"), ("$(", "VAR", "N'$' + N'('"),
+};
+
+// A text as T-SQL. Pieces that are added up are cut at 4000 characters, and SQL Server can't add up thousands: a long text
+// is one nvarchar(max), with {LF} (or whatever isn't in it) for a line's end until the script puts that back.
+private static string Text(string value)
+{
+	if (value.Length <= 4000 && value.Count(c => c == '\n' || c == '\r') <= 250 || !Escapes.Any(e => value.Contains(e.Text)))
+		return "N'" + PrepareValue(value) + "'";
+	string text = value.Replace("'", "''");
+	var used = new System.Collections.Generic.List<(string Token, string Sql)>();
+	foreach (var escape in Escapes.Where(e => value.Contains(e.Text)))
+	{
+		string token = "{" + escape.Name + "}";
+		for (int i = 2; value.Contains(token); i++)
+			token = "{" + escape.Name + i + "}";
+		text = text.Replace(escape.Text, token);
+		used.Add((token, escape.Sql));
+	}
+	string sql = "CAST(N'" + text + "' AS nvarchar(max)) COLLATE Latin1_General_BIN2";
+	foreach (var (token, character) in used)
+		sql = "REPLACE(" + sql + ", N'" + token + "', " + character + ")";
+	return sql + " COLLATE DATABASE_DEFAULT";
+}
+
+public static string PrepareValue(string value)
+{
+	return value.Replace("'", "''").Replace("$(", "$' + N'(").Replace("\r\n", "' + CHAR(13) + CHAR(10) + N'").Replace("\n", "' + CHAR(10) + N'").Replace("\r", "' + CHAR(13) + N'");
 }
 
 // The script's file when a project names none: the table's, in OutputDirectory (Generated/Category.sql).
@@ -133,19 +198,31 @@ public string GetTableOwner()
     return GetTableOwner(true);
 }
 
-// A database's default schema, which SQL Server doesn't have: PostgreSQL's public, SQLite's main. The table is
-// scripted without it (dbo is SQL Server's own, and kept).
-private static readonly string[] DefaultOwners = { "public", "main" };
+// The database's default schema, when SQL Server hasn't one of that name: PostgreSQL's public, SQLite's main. The table
+// is scripted without it unless another schema has something of the same name. Otherwise public.Rates and
+// dbo.Rates could both replace dbo.Rates in SQL Server.
+private string DefaultOwner
+{
+	get
+	{
+		string provider = SourceTable.Database.Provider?.Name ?? "";
+		if (provider == "DdlSchemaProvider") // SQL scripts: their dialect
+			provider = Convert.ToString(SourceTable.Database.ExtendedProperties["CS_Dialect"]?.Value) ?? "";
+		return provider.StartsWith("PostgreSQL") ? "public" : provider.StartsWith("SQLite") ? "main" : "";
+	}
+}
 
 public string GetTableOwner(bool includeDot)
 {
-    if (SourceTable.Owner.Length > 0 && !DefaultOwners.Contains(SourceTable.Owner, StringComparer.OrdinalIgnoreCase))
-    {
-        return Quote(SourceTable.Owner) + ".";
-    }
-    else
-    {
+    if (SourceTable.Owner.Length == 0)
         return "";
-    }
+    // SQL Server can take Cafe and Café, or half and full width, for one name (its collation): any that may be are
+    const System.Globalization.CompareOptions same = System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace |
+        System.Globalization.CompareOptions.IgnoreWidth | System.Globalization.CompareOptions.IgnoreKanaType;
+    if (SourceTable.Owner == DefaultOwner && !SourceTable.ExtendedProperties.Contains("CS_AlsoNamedIn") && !SourceTable.Database.Tables.Cast<SchemaObjectWithOwnerBase>()
+        .Concat(SourceTable.Database.Views.Cast<SchemaObjectWithOwnerBase>())
+        .Any(item => item.Owner != SourceTable.Owner && string.Compare(item.Name, SourceTable.Name, System.Globalization.CultureInfo.InvariantCulture, same) == 0))
+        return "";
+    return Quote(SourceTable.Owner) + (includeDot ? "." : "");
 }
 </script>

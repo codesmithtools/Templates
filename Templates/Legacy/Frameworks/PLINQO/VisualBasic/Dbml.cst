@@ -190,6 +190,7 @@ Public Sub Generate()
     Dim generator As New DbmlGenerator(settings)
     AddHandler generator.SchemaItemProcessed, AddressOf OnSchemaItemProcessed
     Dim db As Database = generator.Create(SourceDatabase)
+    UseSqlServerConnection(db)
 
     ' 9.0: the dbml with the default values the next run reads it with (the generator fills them in only for a dbml
     ' it read), so a new project's first run writes what every run after it does: 8.x added Mode="ConnectionString"
@@ -209,6 +210,36 @@ Public Sub Generate()
     watch.[Stop]()
     Response.WriteLine("Generate Time: " + watch.ElapsedMilliseconds.ToString() + " ms")
 End Sub
+
+' 9.0: the dbml's connection string is the application's, for SQL Server. The generator gives a new dbml the source
+' database's, which is no such thing when the schema comes from a snapshot, SQL scripts or another database: the
+' dbml gets one to fill in instead. One it already has is kept.
+Private Sub UseSqlServerConnection(ByVal db As Database)
+    Dim connectionString As String = db.Connection.ConnectionString
+    If String.IsNullOrEmpty(connectionString) OrElse SourceDatabase Is Nothing Then
+        Return
+    End If
+    Dim isTheSources As Boolean = connectionString = SourceDatabase.ConnectionString
+    If Not connectionString.StartsWith("Path=", StringComparison.OrdinalIgnoreCase) AndAlso (Not isTheSources OrElse IsForSqlServer(connectionString)) Then
+        Return
+    End If
+
+    db.Connection.ConnectionString = "Data Source=(local);Initial Catalog=" + SourceDatabase.Name + ";Integrated Security=True"
+    Warning(Path.GetFileName(DbmlFile) + " needs your SQL Server's connection string: the source it's generated from only has the schema. " _
+        + "Replace """ + db.Connection.ConnectionString + """ in its <Connection> element; it's kept from then on.")
+End Sub
+
+Private Function IsForSqlServer(ByVal connectionString As String) As Boolean
+    Dim provider As String = If(SourceDatabase.Provider Is Nothing, "", SourceDatabase.Provider.Name)
+    If provider.StartsWith("MySQL", StringComparison.OrdinalIgnoreCase) OrElse provider.StartsWith("SQLite", StringComparison.OrdinalIgnoreCase) Then
+        Return False
+    End If
+    Try
+        Return New System.Data.SqlClient.SqlConnectionStringBuilder(connectionString).DataSource.Length > 0
+    Catch ex As Exception
+        Return False
+    End Try
+End Function
 
 Private Sub OnSchemaItemProcessed(ByVal sender As Object, ByVal e As SchemaItemProcessedEventArgs)
     Me.Progress.PerformStep()

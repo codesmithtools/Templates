@@ -37,28 +37,27 @@ public override void Generate()
         Directory.CreateDirectory(Location);
 
     #region Render CSP's
-    
+
     Entities entityCSP = this.Create<Entities>();
     this.CopyPropertiesTo(entityCSP);
     entityCSP.SourceDatabase = this.SourceDatabase;
     entityCSP.Location = Path.Combine(this.Location, this.BusinessProjectName);
-    entityCSP.SavePropertiesToXmlFile(Path.Combine(CodeTemplateInfo.DirectoryName, "Common\\Entities.csp"));
     
+    DataAccess dataAccess = null;
     if(DataAccessImplementation == DataAccessMethod.ObjectFactoryNone || DataAccessImplementation == DataAccessMethod.ObjectFactoryParameterizedSQL || DataAccessImplementation == DataAccessMethod.ObjectFactoryStoredProcedures)
     {
-        DataAccess dataAccess = this.Create<DataAccess>();
+        dataAccess = this.Create<DataAccess>();
         this.CopyPropertiesTo(dataAccess);
         dataAccess.SourceDatabase = this.SourceDatabase;
         dataAccess.Location = Path.Combine(this.Location, this.DataProjectName);
-        dataAccess.SavePropertiesToXmlFile(Path.Combine(CodeTemplateInfo.DirectoryName, "Common\\DataAccess.csp"));
     }
     
+    Web web = null;
     if(IncludeInterfaceProject)
     {
-        Web web = this.Create<Web>();
+        web = this.Create<Web>();
         this.CopyPropertiesTo(web);
         web.Location = Path.Combine(this.Location, this.InterfaceProjectName);
-        web.SavePropertiesToXmlFile(Path.Combine(CodeTemplateInfo.DirectoryName, "Common\\Web.csp"));
     }
 
     #endregion
@@ -67,9 +66,10 @@ public override void Generate()
     var pbs = CreateProjectBuilderSettings();
 
     // Create Business Project
-    var businessProjectCreator = new Generator.QuickStart.DataProjectCreator(pbs);
+    var businessProjectCreator = new DataProject(pbs);
     businessProjectCreator.CspFileName = "Entities.csp";
     businessProjectCreator.CreateProject(this.BusinessProjectName);
+    entityCSP.SavePropertiesToXmlFile(Path.Combine(entityCSP.Location, "Entities.csp"));
     solutionItems.Add(businessProjectCreator.SolutionItem);
 
     Generator.QuickStart.DataProjectCreator dataProjectCreator = null;
@@ -77,9 +77,10 @@ public override void Generate()
     if(DataAccessImplementation == DataAccessMethod.ObjectFactoryNone || DataAccessImplementation == DataAccessMethod.ObjectFactoryParameterizedSQL || DataAccessImplementation == DataAccessMethod.ObjectFactoryStoredProcedures)
     {
         // Create Data Project
-        dataProjectCreator = new Generator.QuickStart.DataProjectCreator(pbs);
+        dataProjectCreator = new DataProject(pbs);
         dataProjectCreator.CspFileName = "DataAccess.csp";
         dataProjectCreator.CreateProject(this.DataProjectName, businessProjectCreator.SolutionItem);
+        dataAccess.SavePropertiesToXmlFile(Path.Combine(dataAccess.Location, "DataAccess.csp"));
         solutionItems.Add(dataProjectCreator.SolutionItem);
     }
         
@@ -88,7 +89,7 @@ public override void Generate()
     {
         var projectReferences = new List<Generator.QuickStart.SolutionItem>();
         
-        var webAppCreator = new Generator.QuickStart.WebApplicationCreator(pbs);
+        var webAppCreator = new WebProject(pbs);
         webAppCreator.CspFileName = "Web.csp";
         projectReferences.Add(businessProjectCreator.SolutionItem);
         
@@ -98,6 +99,7 @@ public override void Generate()
         }
         
         webAppCreator.CreateProject(this.InterfaceProjectName, projectReferences.ToArray());
+        web.SavePropertiesToXmlFile(Path.Combine(web.Location, "Web.csp"));
         solutionItems.Add(webAppCreator.SolutionItem);
     }
 
@@ -107,6 +109,22 @@ public override void Generate()
     // Launch Visual Studio
     if (LaunchVisualStudio)
         LaunchVisualStudioWithSolution(solutionPath);
+}
+
+// Register the project item without copying a .csp from Common. Generate saves the properties directly
+// in the destination so relative template paths work and two QuickStarts never share a scratch file.
+private sealed class DataProject : Generator.QuickStart.DataProjectCreator
+{
+    public DataProject(Generator.QuickStart.ProjectBuilderSettings settings) : base(settings) { }
+
+    protected override void AddCspFile() { AddNewItem("Generate", CspFileName); }
+}
+
+private sealed class WebProject : Generator.QuickStart.WebApplicationCreator
+{
+    public WebProject(Generator.QuickStart.ProjectBuilderSettings settings) : base(settings) { }
+
+    protected override void AddCspFile() { AddNewItem("Generate", CspFileName); }
 }
 
 private string CreateSolution(List<Generator.QuickStart.SolutionItem> solutionItems)

@@ -9,12 +9,13 @@ var builder = WebApplication.CreateBuilder(args);
 string database = Path.Combine(AppContext.BaseDirectory, "PetShop.db3");
 builder.Services.AddDbContext<PetShopContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("PetShop") ?? $"Data Source={database}"));
-builder.Services.AddValidation();
-builder.Services.AddProblemDetails();
-builder.Services.AddOpenApi();
+builder.Services.AddPetShopApi(); // request validation, problem details and the OpenAPI document
 
 var app = builder.Build();
+if (!app.Environment.IsDevelopment())
+    app.UseExceptionHandler(); // an error's answer is a problem too, without its details
 app.UseStatusCodePages();
+app.UsePetShopApi(); // a request it can't read is a 400 that names the field
 app.UseStaticFiles();
 app.UseRouting(); // after the files: the UI's fallback below takes every other path, a dot in it or not
 app.MapOpenApi();

@@ -7,6 +7,7 @@
 <%@ Register Name="ProcedureTemplate" Template="Procedure.cst" MergeProperties="False" %>
 <%@ Assembly Name="SchemaExplorer" %>
 <%@ Import Namespace="SchemaExplorer" %>
+<%@ Import Namespace="System.Collections.Generic" %>
 <%@ Import Namespace="System.IO" %>
 <%@ Assembly Src="Docs.cs" %>
 <%-- The master: README.md (Readme.cst), and a page for each table, view and procedure. Docs.cs is what they share. --%>
@@ -35,13 +36,33 @@ private void Generate()
         page.Command = command;
         Write(page, Docs.Page(command));
     }
+    RemoveGone();
 }
+
+private readonly HashSet<string> _written = new HashSet<string>();
 
 // Renders a page to its file in OutputDirectory, and lists the file.
 private void Write(CodeTemplate page, string path)
 {
     string file = Path.Combine(OutputDirectory, path);
     page.RenderToFile(file, true);
+    _written.Add(Path.GetFullPath(file));
     Response.WriteLine(file);
+}
+
+// The pages the last run listed (Files.txt, beside them) that this one didn't write: their tables, views and procedures
+// are gone. RemoveOutput: cs generate removes them, and cs check says they're out of date.
+private void RemoveGone()
+{
+    string list = Path.Combine(OutputDirectory, "Files.txt");
+    string folder = Path.GetFullPath(OutputDirectory) + Path.DirectorySeparatorChar;
+    if (!File.Exists(list))
+        return;
+    foreach (string line in File.ReadAllLines(list))
+    {
+        string file = line.Trim();
+        if (file.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && Path.GetFullPath(file).StartsWith(folder) && !_written.Contains(Path.GetFullPath(file)))
+            RemoveOutput(file);
+    }
 }
 </script>

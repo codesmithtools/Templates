@@ -37,6 +37,15 @@ public sealed class Model
     /// <summary>What the model left out, and why (Model.md lists them).</summary>
     public List<string> Notes { get; } = new();
 
+    /// <summary>Those of the notes that say a table's key can't be an object's: generating warns with them.</summary>
+    public List<string> KeyNotes { get; } = new();
+
+    private void LeaveOut(string note)
+    {
+        Notes.Add(note);
+        KeyNotes.Add(note);
+    }
+
     private Model(DatabaseSchema database, string exclude, string children)
     {
         _exclude = exclude;
@@ -46,12 +55,19 @@ public sealed class Model
             .ToList();
 
         Tables = new List<TableSchema>();
+        var written = Names.Tables(database, exclude);
         foreach (TableSchema table in database.Tables)
         {
             if (Names.Excluded(table, exclude))
                 Notes.Add($"`{table.Name}` is excluded (Exclude).");
+            else if (!written.Contains(table))
+                Notes.Add($"`{table.Name}` is a temporal table's history: the database writes it.");
             else if (!table.HasPrimaryKey)
                 Notes.Add($"`{table.Name}` has no primary key: a business object couldn't save it.");
+            else if (Names.Unkeyable(table) is ColumnSchema part)
+                LeaveOut($"`{table.Name}`'s key has `{part.Name}` ({part.NativeType}), which EF Core can't have in a key: a business object couldn't save it.");
+            else if (Key(table).FirstOrDefault(IsList) is ColumnSchema list)
+                LeaveOut($"`{table.Name}`'s key has `{list.Name}` ({list.NativeType}), a list: a page's address can't have one.");
             else
             {
                 foreach (MemberColumnSchema column in table.PrimaryKey.MemberColumns)
@@ -99,7 +115,7 @@ public sealed class Model
                 _parentKeys[table] = candidate.Key;
                 _why[table] = candidate.Identifying
                     ? $"its key starts with {Possessive(candidate.Key.PrimaryKeyTable.Name)}"
-                    : $"deleting a {candidate.Key.PrimaryKeyTable.Name} row deletes its rows";
+                    : $"deleting {A(candidate.Key.PrimaryKeyTable.Name)} row deletes its rows";
                 break;
             }
         }
@@ -210,11 +226,31 @@ public sealed class Model
     private static bool Flag(ColumnSchema column, string name) =>
         bool.TryParse(Convert.ToString(column.ExtendedProperties[name]?.Value), out bool value) && value;
 
+    /// <summary>A key column the database gives a new row: it numbers it, or has a default for it that it works out (a
+    /// sequence's next value, newid()).</summary>
+    public bool KeyFromDatabase(ColumnSchema column) =>
+        column.IsPrimaryKeyMember && !FromParent(column) && (Identity(column) || !column.IsForeignKeyMember && DatabaseDefault(column));
+
     /// <summary>A column the object's user sets: not the database's, nor the parent's.</summary>
-    public bool Settable(ColumnSchema column) => !Generated(column) && !FromParent(column);
+    public bool Settable(ColumnSchema column) => !Generated(column) && !KeyFromDatabase(column) && !FromParent(column);
 
     /// <summary>A key column the application sets: it can change until the object's saved.</summary>
     public bool KeySetOnce(ColumnSchema column) => column.IsPrimaryKeyMember && Settable(column);
+
+    /// <summary>A column of a unique key another table refers to: EF Core takes it as an alternate key, which can't be
+    /// changed after creation either.</summary>
+    public bool AlternateKey(ColumnSchema column) => !column.IsPrimaryKeyMember && Settable(column) && Names.AlternateKey(column, _exclude);
+
+    /// <summary>Whether a column's default is one the database works out (now(), newid()): a new object leaves the column
+    /// empty, and the database fills it in.</summary>
+    public static bool DatabaseDefault(ColumnSchema column) => !Generated(column) && Names.HasDefault(column) && Default(column) == null;
+
+    /// <summary>A column's default where it's a value (true, 5, "en-US"), as C#: a new object starts with it.</summary>
+    public static string Default(ColumnSchema column) => IsList(column) || IsBits(column) ? null : Names.DefaultValue(column);
+
+    /// <summary>The columns a new object has to load a default for: one that isn't what CSLA starts with (0, false, "").</summary>
+    public List<ColumnSchema> Defaults(TableSchema table) => Columns(table).Where(c => Settable(c) && Default(c) is string value &&
+        (Type(c) == "string" ? value != "\"\"" : Type(c).EndsWith("?") || !Regex.IsMatch(value, @"^(false|(\(\w+\))?-?0(\.0+)?[a-zA-Z]*)$"))).ToList();
 
     // ---- read-only lists and name/value lists ----
 
@@ -235,7 +271,8 @@ public sealed class Model
         foreach (TableKeySchema key in ForeignKeys(table))
         {
             var columns = key.ForeignKeyMemberColumns.Cast<MemberColumnSchema>().Select(c => table.Columns[c.Name]).ToList();
-            if (columns.Any(c => !included.Contains(c)))
+            // nor by a key no object has (an inet's): the data portal has no criteria of its type
+            if (columns.Any(c => !included.Contains(c) || IsList(c)) || Names.Unkeyable(key.PrimaryKeyTable) != null)
                 continue;
             string signature = string.Join(",", columns.Select(ParameterType));
             string name = "By" + Names.Entity(key.PrimaryKeyTable);
@@ -254,23 +291,133 @@ public sealed class Model
     /// <summary>Whether a root has a name/value list: another table refers to it (a lookup), by its single-column key,
     /// and it has a column to show.</summary>
     public bool HasNameValueList(TableSchema table) =>
-        !IsChild(table) && table.PrimaryKey.MemberColumns.Count == 1 && DisplayColumn(table) != null &&
+        !IsChild(table) && table.PrimaryKey.MemberColumns.Count == 1 && !IsBytes(Key(table)[0]) && DisplayColumn(table) != null &&
         table.Database.Tables.Cast<TableSchema>().SelectMany(t => t.ForeignKeys.Cast<TableKeySchema>())
             .Any(k => Same(k.PrimaryKeyTable, table) && !(Tables.Any(t => Same(t, k.ForeignKeyTable)) && IsChild(k.ForeignKeyTable) && Same(Parent(k.ForeignKeyTable), table)));
 
-    private static readonly Regex DisplayNames = new("^(name|title|display_?name|description|user_?name|login|code|label)$", RegexOptions.IgnoreCase);
+    private static readonly Regex DisplayNames = new("^(name|title|display[_ ]?name|full[_ ]?name|description|user[_ ]?name|login|code|label)$", RegexOptions.IgnoreCase);
+    private static readonly Regex FirstNames = new("^(first[_ ]?name|given[_ ]?name|forename)$", RegexOptions.IgnoreCase);
+    private static readonly Regex LastNames = new("^(last[_ ]?name|surname|family[_ ]?name)$", RegexOptions.IgnoreCase);
 
     /// <summary>The column a name/value list shows: a text column called Name, Title, ..., or the first text column.</summary>
-    public ColumnSchema DisplayColumn(TableSchema table)
+    public ColumnSchema DisplayColumn(TableSchema table) => DisplayColumns(table).FirstOrDefault();
+
+    /// <summary>The columns a row is shown by: DisplayColumn, or its first and last name.</summary>
+    public List<ColumnSchema> DisplayColumns(TableSchema table)
     {
         var text = Columns(table).Where(c => !c.IsPrimaryKeyMember && Names.Type(c).TrimEnd('?') == "string").ToList();
-        return text.FirstOrDefault(c => DisplayNames.IsMatch(c.Name)) ?? text.FirstOrDefault();
+        if (text.FirstOrDefault(c => DisplayNames.IsMatch(c.Name)) is ColumnSchema named)
+            return new List<ColumnSchema> { named };
+        if (text.FirstOrDefault(c => FirstNames.IsMatch(c.Name)) is ColumnSchema first && text.FirstOrDefault(c => LastNames.IsMatch(c.Name)) is ColumnSchema last)
+            return new List<ColumnSchema> { first, last };
+        return text.Take(1).ToList();
     }
+
+    /// <summary>Those columns' names: Name, or FirstName and LastName.</summary>
+    public string DisplayName(TableSchema table) => And(DisplayColumns(table).Select(c => c.Name));
 
     // ---- names ----
 
-    /// <summary>The editable object: the entity's name (Orders: Order).</summary>
-    public static string Class(TableSchema table) => Names.Entity(table);
+    /// <summary>The editable object: the entity's name (Orders: Order), with Entity after it where the objects' code or
+    /// the pages use that name for something else (Program: ProgramEntity; the entity is Program all the same).</summary>
+    public static string Class(TableSchema table) => ClassNames.GetValue(table.Database.Tables, tables =>
+    {
+        var entities = new HashSet<string>(tables.Cast<TableSchema>().Select(Names.Entity), StringComparer.OrdinalIgnoreCase);
+        return tables.Cast<TableSchema>().ToDictionary(t => (t.Owner, t.Name), t =>
+        {
+            string name = Names.Entity(t);
+            if (!Used.Contains(name) && !t.Columns.Cast<ColumnSchema>().Any(c => name == Names.Property(c) + "Property"))
+                return name;
+            string other = name + "Entity";
+            for (int i = 2; !entities.Add(other); i++)
+                other = name + "Entity" + i;
+            return other;
+        });
+    })[(table.Owner, table.Name)];
+
+    private static readonly ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), string>> ClassNames = new();
+
+    // What an object's types can't be named, found by building one for each name the objects' code, the pages and the web
+    // app's shell see: the object's own methods and files, and types they use (attributes, components, the shell's own).
+    // Only those: a name that builds is kept.
+    private static readonly HashSet<string> Used = new()
+    {
+        "Create", "Delete", "DeleteSelf", "Fetch", "Insert", "Load", "OnCreated", "OnFetched", "OnSaved", "OnSaving", "ToDto", "Update", "Dal", "Csla",
+        "Program",
+        "ActivatorUtilities", "ActivatorUtilitiesConstructorAttribute", "ActivityTrackingOptions", "AllowCookieRedirectAttribute", "AntiforgeryStateProvider",
+        "AntiforgeryToken", "App", "ApplicationBuilder", "AsParametersAttribute", "AsyncServiceScope", "AttributeTargets", "AuthenticationState",
+        "AuthenticationStateChangedHandler", "AuthorizationActions", "AuthorizeRouteView", "AuthorizeView", "AuthorizeViewCore", "BackgroundService",
+        "BackgroundServiceExceptionBehavior", "BadHttpRequestException", "Base64FormattingOptions", "BindAttributes", "BindElementAttribute",
+        "BindInputElementAttribute", "BinderOptions", "BindingAddress", "Breadcrumbs", "CallType", "CascadingAuthenticationState",
+        "CascadingParameterAttribute", "CascadingParameterAttributeBase", "CascadingParameterInfo", "CascadingTypeParameterAttribute",
+        "ChainedConfigurationProvider", "ChainedConfigurationSource", "ChoiceField", "Claim", "ClaimsIdentity", "ClaimsPrincipal", "CommandPalette",
+        "ComponentEndpointConventionBuilder", "CompositeEndpointDataSource", "ConfigurationBinder", "ConfigurationBuilder", "ConfigurationDebugViewContext",
+        "ConfigurationKeyNameAttribute", "ConfigurationManager", "ConfigurationPath", "ConfigurationProvider", "ConfigurationReloadToken",
+        "ConfigurationRoot", "ConfigureAwaitOptions", "ConfigureHostBuilder", "ConfigureWebHostBuilder", "ConfirmHost", "Confirmation", "Confirmations",
+        "ConnectionEndpointRouteBuilder", "ConsoleLifetimeOptions", "ConsoleModifiers", "ControllerActionEndpointConventionBuilder", "CookieBuilder",
+        "CookieOptions", "CookiePolicyOptions", "Counts", "CreateAttribute", "CreateChildAttribute", "CultureInfo", "DataAnnotationsValidator",
+        "DataPortalChildOperationAttribute", "DataPortalException", "DataPortalOperationAttribute", "DataPortalOperations",
+        "DataPortalServerResourceAttribute", "DataPortalServerRoutingTagAttribute", "DataTransfer", "DataTransferItem", "DateField",
+        "DefaultEndpointDataSource", "DefaultEndpointFilterInvocationContext", "DefaultFilesOptions", "DefaultHttpContext", "DefaultHttpContextFactory",
+        "DefaultServiceProviderFactory", "DelegateStartup", "DeleteAttribute", "DeleteSelfAttribute", "DeleteSelfChildAttribute", "DemoUser", "DemoUsers",
+        "DeveloperExceptionPageOptions", "DirectoryBrowserOptions", "DisableHttpMetricsAttribute", "DisplayAttribute", "DoNotSerializeAttribute",
+        "DotNetObjectReference", "DotNetStreamReference", "DriveInfo", "DriveNotFoundException", "DynamicComponent", "EditContext", "EditContextProperties",
+        "EditForm", "Editor", "EditorRequiredAttribute", "ElementReference", "ElementReferenceContext", "EndpointDataSource", "EndpointDescriptionAttribute",
+        "EndpointFilterDelegate", "EndpointFilterFactoryContext", "EndpointFilterInvocationContext", "EndpointGroupNameAttribute",
+        "EndpointMetadataCollection", "EndpointNameAttribute", "EnumerableExecutor", "EnumerationOptions", "EnvironmentName", "Environments",
+        "ErrorBoundaryBase", "ErrorEventHandler", "EventArgs", "EventCallbackFactory", "EventHandlerAttribute", "EventHandlers", "EventId",
+        "ExceptionHandlerOptions", "ExcludeFromDescriptionAttribute", "ExecuteAttribute", "ExecuteChildAttribute", "FetchAttribute", "FetchChildAttribute",
+        "FieldBase", "FieldCssClassProvider", "FieldFrame", "FieldIdentifier", "FileAttributes", "FileConfigurationProvider", "FileLoadExceptionContext",
+        "FileOptions", "FileServerOptions", "FileStreamOptions", "FileSystemWatcher", "FocusOnNavigate", "FormCollection", "FormFile", "FormMappingScope",
+        "FormSection", "Formats", "ForwardedHeadersOptions", "FragmentString", "FromKeyedServicesAttribute", "GCNotificationStatus",
+        "GenericUriParserOptions", "HeadContent", "HostAbortedException", "HostApplicationBuilder", "HostApplicationBuilderSettings", "HostAttribute",
+        "HostBuilder", "HostDefaults", "HostOptions", "HostString", "HtmlRenderer", "HttpContextAccessor", "HttpMethodOverrideOptions", "HttpMethods",
+        "HttpProtocol", "HttpRequest", "HttpRequestOptions", "HttpResponse", "HttpValidationProblemDetails", "HubEndpointConventionBuilder",
+        "IApplicationBuilder", "IApplicationLifetime", "IBusinessBase", "IChildDataPortal", "IChildDataPortalFactory", "IComponent", "IComponentActivator",
+        "IConfiguration", "IConfigurationBuilder", "IConfigurationManager", "IConfigurationProvider", "IConfigurationRoot", "IConfigurationSection",
+        "IConfigurationSource", "IContainsDeletedList", "IContentTypeHttpResult", "IDataPortal", "IDataPortalFactory", "IDataPortalResult", "IEditor",
+        "IEditorPage", "IEndpointConventionBuilder", "IEndpointFilter", "IErrorBoundaryLogger", "IExternalScopeProvider", "IFileHttpResult",
+        "IFormCollection", "IFormFile", "IFormFileCollection", "IHandleEvent", "IHeaderDictionary", "IHealthChecksBuilder", "IHostApplicationBuilder",
+        "IHostApplicationLifetime", "IHostBuilder", "IHostEnvironmentAuthenticationStateProvider", "IHostLifetime", "IHostedLifecycleService",
+        "IHostingEnvironment", "IHostingStartup", "IHttpClientFactory", "IHttpContextAccessor", "IHttpContextFactory", "IHubEndpointConventionBuilder",
+        "IISOptions", "IInlineConstraintResolver", "IJSComponentConfiguration", "IJSInProcessRuntime", "IJSObjectReference", "IJSStreamReference",
+        "IKeyedServiceProvider", "ILogger", "ILoggerFactory", "IMiddleware", "IMiddlewareFactory", "IMvcBuilder", "IMvcCoreBuilder", "INamedRouter",
+        "INavigationInterception", "IOrderedQueryable", "IOutboundParameterTransformer", "IParameterPolicy", "IPersistentComponentStateStore",
+        "IProblemDetailsService", "IProblemDetailsWriter", "IPropertyInfo", "IQueryCollection", "IQueryProvider", "IQueryable", "IRazorComponentsBuilder",
+        "IRequestCookieCollection", "IResponseCookies", "IResult", "IRouteBuilder", "IRouteConstraint", "IRouteHandler", "IRouter", "IRoutingFeature",
+        "IScrollToLocationHash", "IServerSideBlazorBuilder", "IServiceCollection", "IServiceProviderIsService", "IServiceScope", "IServiceScopeFactory",
+        "ISession", "ISocketsHttpHandlerBuilder", "IStartup", "IStartupConfigureServicesFilter", "ISupportExternalScope", "ISupportRequiredService",
+        "IWebHostBuilder", "IWebHostEnvironment", "Icon", "ImportMapDefinition", "InjectAttribute", "InlineRouteParameterParser", "InputCheckbox",
+        "InputDateType", "InputHidden", "InputText", "InputTextArea", "InsertAttribute", "InsertChildAttribute", "InteractiveAutoRenderMode",
+        "InteractiveServerRenderMode", "InteractiveWebAssemblyRenderMode", "InternalBufferOverflowException", "Issue", "JSCallResultType",
+        "JSComponentConfigurationStore", "JSDisconnectedException", "JSException", "JSInProcessRuntime", "JSInvokableAttribute", "JSRuntime", "JsonContent",
+        "KeyField", "KeyText", "LayoutAttribute", "LayoutView", "LinkGenerator", "LinkOptions", "LinkParser", "LinqObservableCollectionExtension",
+        "ListColumns", "ListField", "LocationChangeException", "LocationChangingContext", "LogDefineOptions", "LogLevel", "LoggerExternalScopeProvider",
+        "LoggerFactory", "LoggerFactoryOptions", "LoggerFilterOptions", "LoggerMessage", "LoggerMessageAttribute", "LookupField", "LookupPicker",
+        "MainLayout", "MatcherPolicy", "MethodInfo", "Microsoft", "MiddlewareFactory", "MutexAcl", "NamedWaitHandleOptions", "NavLink", "NavLinkMatch",
+        "NavigationException", "NavigationLock", "NavigationOptions", "NotUndoableAttribute", "NotifyFilters", "NumberField",
+        "ObjectAuthorizationRulesAttribute", "ObjectFactory", "PageActionEndpointConventionBuilder", "PageTitle", "Palette", "Parallel", "ParallelEnumerable",
+        "ParallelLoopResult", "ParallelLoopState", "ParallelMergeOptions", "ParallelOptions", "ParameterAttribute", "ParameterPolicyFactory",
+        "ParameterValue", "ParameterView", "PersistedStateSerializationMode", "PersistentComponentState", "PersistentStateAttribute", "Problem",
+        "ProblemDetailsContext", "ProblemDetailsOptions", "ProviderAliasAttribute", "QueryCollection", "QueryString", "RangeAttribute",
+        "RazorComponentsEndpointConventionBuilder", "ReadOnlyField", "ReconnectModal", "RelationshipTypes", "RemoteBrowserFileStreamOptions",
+        "RenamedEventHandler", "RenderFragment", "RenderHandle", "RenderModeAttribute", "RendererInfo", "RequestDelegate", "RequestDelegateFactory",
+        "RequestDelegateFactoryOptions", "RequestDelegateResult", "RequestLocalizationOptions", "RequiredAttribute", "ResourceAssetCollection",
+        "ResourceAssetProperty", "ResourcePreloader", "RestoreBehavior", "RestoreOptions", "RestoringComponentStateSubscription", "Results", "RootPage",
+        "RouteBase", "RouteBuilder", "RouteCollection", "RouteConstraintBuilder", "RouteConstraintMatcher", "RouteContext", "RouteDirection", "RouteEndpoint",
+        "RouteEndpointBuilder", "RouteGroupContext", "RouteHandler", "RouteHandlerOptions", "RouteHandlerServices", "RouteOptions",
+        "RouteValueEqualityComparer", "RouteValuesAddress", "RouteView", "Router", "RouterMiddleware", "Routes", "RoutingFeature", "RuleSeverity",
+        "RunLocalAttribute", "SameSiteMode", "SaveRefusal", "SectionContent", "SectionOutlet", "SemaphoreAcl", "SendFileFallback", "SequencePosition",
+        "ServiceCollection", "ServiceDescriptor", "ServiceKeyAttribute", "ServiceKeyLookupMode", "ServiceProvider", "ServiceProviderOptions",
+        "SessionOptions", "Sidebar", "SmartDate", "Stat", "StaticFileOptions", "StatusCodePagesOptions", "StatusCodes", "StreamConfigurationProvider",
+        "StreamConfigurationSource", "StreamResponseBodyFeature", "StringLengthAttribute", "StringSplitOptions", "SupplyParameterFromFormAttribute",
+        "SwitchField", "System", "TagsAttribute", "TaskContinuationOptions", "TaskCreationOptions", "TaskStatus", "TextField", "ThemeSwitch", "Toast",
+        "ToastHost", "ToastKind", "Toasts", "TouchPoint", "TransactionIsolationLevel", "TransactionalAttribute", "TransactionalTypes", "TypedResults",
+        "UpdateAttribute", "UpdateChildAttribute", "UriComponents", "UriCreationOptions", "UriTypeConverter", "Url", "UserMenu", "Utilities",
+        "ValidatableTypeAttribute", "ValidationMessageStore", "ValidationSummary", "ValueKind", "VirtualPathContext", "WatcherChangeTypes",
+        "WebApplicationBuilder", "WebApplicationOptions", "WebElementReferenceContext", "WebHostBuilderContext", "WebHostBuilderOptions", "WebHostDefaults",
+        "WebSocketAcceptContext", "WebSocketManager", "WebSocketOptions", "WelcomePageOptions",
+    };
 
     /// <summary>A child's list: plural (LineItem: LineItems).</summary>
     public static string ChildList(TableSchema table) =>
@@ -287,16 +434,22 @@ public sealed class Model
     public static string InfoName(TableSchema table) => GiveWay(table, Class(table) + "Info", Class(table) + "ReadOnlyInfo");
     public static string ListName(TableSchema table) => GiveWay(table, Class(table) + "List", Class(table) + "ReadOnlyList");
     public static string CountName(TableSchema table) => GiveWay(table, ListName(table) + "Count", Class(table) + "RowCount");
-    public static string NameValueListName(TableSchema table) => GiveWay(table, Class(table) + "NameValueList", Class(table) + "Lookup");
+    public static string NameValueListName(TableSchema table) => // (a SettingNameValue's list is SettingNameValueList)
+        ClassesOf(table.Database).Contains(Class(table) + "NameValue") ? Class(table) + "Lookup" : GiveWay(table, Class(table) + "NameValueList", Class(table) + "Lookup");
     public static string Dto(TableSchema table) => GiveWay(table, Class(table) + "Dto", Class(table) + "RowDto");
     public static string DalInterface(TableSchema table) => GiveWay(table, "I" + Class(table) + "Dal", "I" + Class(table) + "DataAccess");
-    public static string Dal(TableSchema table) => GiveWay(table, Class(table) + "Dal", Class(table) + "EfDal");
+    public static string Dal(TableSchema table) => // (IPhone's isn't IPhoneDal next to a Phone: that's the interface of Phone's)
+        Class(table)[0] == 'I' && ClassesOf(table.Database).Contains(Class(table).Substring(1)) ? Class(table) + "EfDal" : GiveWay(table, Class(table) + "Dal", Class(table) + "EfDal");
 
-    /// <summary>A type's name, or another where a table's class (its entity's) has it: the table's name wins.</summary>
+    /// <summary>Why a type isn't named as usual, for a warning: the name is another table's, or one the code uses.</summary>
+    public static string WhyNot(TableSchema table, string name) => ClassesOf(table.Database).Contains(name) ? "another table's" : "a type the generated code uses";
+
+    /// <summary>A type's name, or another where a table's class (its entity's) has it, or the generated code uses it for
+    /// something else (Culture's CultureInfo): that wins.</summary>
     public static string GiveWay(TableSchema table, string name, string instead)
     {
-        var classes = Classes.GetValue(table.Database.Tables, tables => new HashSet<string>(tables.Cast<TableSchema>().Select(Names.Entity)));
-        if (name == Class(table) || !classes.Contains(name))
+        var classes = ClassesOf(table.Database);
+        if (name == Class(table) || !classes.Contains(name) && !Used.Contains(name))
             return name;
         string other = instead;
         for (int i = 2; classes.Contains(other); i++)
@@ -304,21 +457,42 @@ public sealed class Model
         return other;
     }
 
+    private static HashSet<string> ClassesOf(DatabaseSchema database) =>
+        Classes.GetValue(database.Tables, tables => new HashSet<string>(tables.Cast<TableSchema>().Select(Class)));
+
     private static readonly ConditionalWeakTable<TableSchemaCollection, HashSet<string>> Classes = new();
 
-    // CSLA's own members, which a property can't be
+    // CSLA's own members, and the generated object's methods, which a property can't be
     private static readonly HashSet<string> Reserved = new()
     {
-        "ApplicationContext", "BrokenRulesCollection", "BusinessRules", "EditLevel", "FieldManager", "IsBusy", "IsChild",
-        "IsDeleted", "IsDirty", "IsNew", "IsReadOnly", "IsSavable", "IsSelfBusy", "IsSelfDirty", "IsSelfValid", "IsValid",
-        "Parent", "Identity", "DeletedList", "Count", "Item",
+        "AcceptChanges", "AcceptChangesComplete", "AcceptingChanges", "AddBusinessRules", "AddEventHooks",
+        "AddObjectAuthorizationRules", "ApplicationContext", "ApplyEdit", "BeginEdit", "BindingEdit",
+        "BrokenRulesCollection", "BusinessRules", "BusyChanged", "BypassPropertyChecks", "CancelEdit", "CanExecuteMethod",
+        "CanReadProperty", "CanWriteProperty", "CheckObjectRules", "CheckPropertyRules", "ChildChanged", "Clone",
+        "CopyingState", "CopyState", "CopyStateComplete", "Count", "Create", "CreateChild", "Delete", "DeletedList",
+        "DeleteSelf", "DeleteSelfChild", "Deserialized", "EditChildComplete", "EditLevel", "Fetch", "FetchChild",
+        "FieldManager", "GetBrokenRules", "GetClone", "GetIdValue", "GetProperty", "GetPropertyConvert", "Identity",
+        "Initialize", "Insert", "InsertChild", "IsBusy", "IsChild", "IsDeleted", "IsDirty", "IsNew", "IsPropertyBusy",
+        "IsReadOnly", "IsSavable", "IsSelfBusy", "IsSelfDirty", "IsSelfValid", "IsValid", "Item", "Load", "LoadProperty",
+        "LoadPropertyAsync", "LoadPropertyConvert", "MarkAsChild", "MarkBusy", "MarkClean", "MarkDeleted", "MarkDirty",
+        "MarkIdle", "MarkNew", "MarkOld", "OnAddBusinessRules", "OnChildChanged", "OnCreated", "OnFetched",
+        "OnPropertyChanged", "OnPropertyChanging", "OnSaved", "OnSaving", "Parent", "PropertyChanged", "PropertyChanging",
+        "PropertyHasChanged", "PropertyIsLoading", "ReadProperty", "ReadPropertyConvert", "ReferenceEquals",
+        "RegisterMethod", "RegisterProperty", "RemoveEventHooks", "Save", "SaveAndMergeAsync", "SaveAsync", "Saved",
+        "SetParent", "SetProperty", "SetPropertyConvert", "ToDto", "UndoChanges", "UndoChangesComplete", "UndoingChanges",
+        "UnhandledAsyncException", "Update", "UpdateChild", "ValidationComplete", "WaitForIdle",
     };
 
-    /// <summary>A column's property: the entity's (Names.Property), with Value after a name CSLA has.</summary>
+    /// <summary>A column's property: the entity's (Names.Property), with Value after a name CSLA has (Save: SaveValue).</summary>
     public static string Property(ColumnSchema column)
     {
         string name = Names.Property(column);
-        return Reserved.Contains(name) ? name + "Value" : name;
+        if (!Reserved.Contains(name))
+            return name;
+        string value = name + "Value";
+        for (int i = 2; column.Table.Columns.Cast<ColumnSchema>().Any(c => Names.Property(c) == value); i++)
+            value = name + "Value" + i;
+        return value;
     }
 
     /// <summary>A property's PropertyInfo: OrderIdProperty.</summary>
@@ -334,9 +508,40 @@ public sealed class Model
             return "IReadOnlyList<" + ElementType(column) + ">";
         if (IsBits(column))
             return "string";
-        string type = Names.Type(column);
+        string type = DtoType(column);
         return type == "string?" ? "string" : type == "byte[]" ? "byte[]?" : type;
     }
+
+    /// <summary>Whether a new object has no value for a column until it's chosen: a foreign key's that can't be null, a
+    /// number, a date or a GUID. Its 0 would be a customer nobody chose, so the property may be null, and has to be set.</summary>
+    public bool Chosen(ColumnSchema column) =>
+        column.IsForeignKeyMember && Settable(column) && !column.AllowDBNull && !DatabaseDefault(column) && Default(column) == null &&
+        Names.ClrType(column) is { IsValueType: true } type && type != typeof(bool) && !IsBits(column);
+
+    /// <summary>An editable object's property's type: Type, that may be null until it's chosen (Chosen).</summary>
+    public string EditType(ColumnSchema column) => Type(column) + (Chosen(column) ? "?" : "");
+
+    /// <summary>The value of an editable object's property (order.CustomerId) that's been set, as the DTO has it.</summary>
+    public string Set(ColumnSchema column, string value) => value + (Chosen(column) ? ".GetValueOrDefault()" : "");
+
+    /// <summary>An editable object's key's value, for the data portal's operations.</summary>
+    public string ReadKey(ColumnSchema column) => Set(column, Read(column)) + (IsBytes(column) ? "!" : "");
+
+    /// <summary>Bytes: a binary, varbinary or bytea column.</summary>
+    public static bool IsBytes(ColumnSchema column) => ParameterType(column) == "byte[]";
+
+    /// <summary>Whether the pages have an input for a GUID or bytes: a key's column, its own or a foreign key's.</summary>
+    public static bool KeyInput(ColumnSchema column) =>
+        (column.IsPrimaryKeyMember || column.IsForeignKeyMember) && ParameterType(column) is ("Guid" or "byte[]");
+
+    /// <summary>A GUID key the application sets: a new object starts with a new one.</summary>
+    public bool NewGuid(ColumnSchema column) => KeySetOnce(column) && !column.IsForeignKeyMember && ParameterType(column) == "Guid" && Default(column) == null;
+
+    // CSLA's analyzer (CSLA0010) knows fewer types than its serializer: these are its serializer's too.
+    private static readonly HashSet<string> UnknownToAnalyzer = new() { "DateOnly", "TimeOnly", "TimeSpan", "DateTimeOffset", "byte[]" };
+
+    /// <summary>Whether a data portal operation takes one of the columns' types CSLA's analyzer doesn't know.</summary>
+    public static bool AnalyzerWarns(IEnumerable<ColumnSchema> columns) => columns.Any(c => UnknownToAnalyzer.Contains(ParameterType(c)));
 
     /// <summary>The PropertyInfo's type: the property's, but a list's is CSLA's MobileList.</summary>
     public static string FieldType(ColumnSchema column) => IsList(column) ? "Csla.Core.MobileList<" + ElementType(column) + ">" : Type(column);
@@ -365,8 +570,8 @@ public sealed class Model
     /// <summary>ReadProperty(OrderIdProperty), for the data portal's operations (no authorization rule hides it).</summary>
     public static string Read(ColumnSchema column) => "ReadProperty(" + Info(column) + ")" + NotNull(column);
 
-    /// <summary>A DTO property's type: the column's, nullable where it is.</summary>
-    public static string DtoType(ColumnSchema column) => Names.Type(column);
+    /// <summary>A DTO can leave an expression to the database on insert, even when the column isn't nullable.</summary>
+    public static string DtoType(ColumnSchema column) => Names.Type(column) + (Names.NeedsBackingField(column) ? "?" : "");
 
     /// <summary>A criteria parameter's type: the column's, never null.</summary>
     public static string ParameterType(ColumnSchema column) => Names.Type(column).TrimEnd('?');
@@ -376,8 +581,12 @@ public sealed class Model
     {
         string name = Property(column);
         name = char.ToLowerInvariant(name[0]) + name.Substring(1);
-        return Keywords.Contains(name) ? "@" + name : name;
+        return Keywords.Contains(name) ? "@" + name : Locals.Contains(name) ? name + "Value" : name;
     }
+
+    // what the generated methods call their own parameters and variables
+    private static readonly HashSet<string> Locals = new()
+        { "dal", "data", "db", "e", "entity", "model", "parent", "portal", "row", "rows", "transaction", "transactions" };
 
     /// <summary>Parameters for columns: "long orderId, int lineNum".</summary>
     public static string Parameters(IEnumerable<ColumnSchema> columns) => string.Join(", ", columns.Select(c => ParameterType(c) + " " + Parameter(c)));
@@ -397,17 +606,18 @@ public sealed class Model
         if (!Settable(column))
             return attributes;
         string type = Names.Type(column).TrimEnd('?');
+        bool required = !column.AllowDBNull && !DatabaseDefault(column); // the database fills in one it has a default for
         if (IsBits(column))
         {
             // bit(8) takes 8 of them, varbit(8) up to 8
             string count = column.NativeType == "bit" ? "{" + Math.Max(1, column.Size) + "}" : column.Size > 0 ? "{0," + column.Size + "}" : "*";
             string what = column.NativeType == "bit" ? Math.Max(1, column.Size) + " bits" : column.Size > 0 ? "up to " + column.Size + " bits" : "bits";
-            if (!column.AllowDBNull)
+            if (required)
                 attributes.Add("Required");
             attributes.Add($"RegularExpression(\"^([01]{count})?$\", ErrorMessage = \"{{0}} is {what}: 0s and 1s.\")");
             return attributes;
         }
-        if (type == "string" && !column.AllowDBNull)
+        if (required && (type == "string" || Chosen(column) || type == "byte[]" && KeyInput(column)))
             attributes.Add("Required");
         if (type == "string" && column.Size > 0 && column.Size < 1_000_000)
             attributes.Add($"StringLength({column.Size})");
@@ -415,6 +625,19 @@ public sealed class Model
         {
             string max = new string('9', column.Precision - column.Scale) + (column.Scale > 0 ? "." + new string('9', column.Scale) : "");
             attributes.Add($"Range(typeof(decimal), \"-{max}\", \"{max}\", ParseLimitsInInvariantCulture = true)");
+        }
+        // a date that's needed isn't 0001-01-01, what it is until it's set; and SQL Server's datetime starts at 1753
+        if (type is "DateTime" or "DateTimeOffset" or "DateOnly" && (required || column.AllowDBNull))
+        {
+            var (from, to, years) = column.NativeType.ToLowerInvariant() switch
+            {
+                "datetime" when Names.Dialect(column.Table.Database) == "SqlServer" => ("1753-01-01", "9999-12-31T23:59:59.997", "from 1753 on"),
+                "smalldatetime" => ("1900-01-01", "2079-06-06T23:59:00", "from 1900 to 2079"),
+                _ => ("0001-01-02", type == "DateOnly" ? "9999-12-31" : type == "DateTimeOffset" ? "9999-12-31T23:59:59Z" : "9999-12-31T23:59:59", "") /* Z: read as local time, it's past the last moment west of UTC */,
+            };
+            if (required && !Chosen(column) || years.Length > 0)
+                attributes.Add($"Range(typeof({type}), \"{from}\", \"{to}\", ParseLimitsInInvariantCulture = true, ErrorMessage = \"{{0}} is " +
+                    (required ? "required" + (years.Length > 0 ? ", " + years : "") : "a date " + years) + ".\")");
         }
         return attributes;
     }
@@ -428,6 +651,8 @@ public sealed class Model
             return column.AllowDBNull ? $"{value}.Count == 0 ? null : {value}.ToArray()" : $"{value}.ToArray()";
         if (IsBits(column))
             return (column.AllowDBNull ? $"{value} is \"\" ? null : " : "") + $"new System.Collections.BitArray({value}.Select(bit => bit == '1').ToArray())";
+        if (type == "string?" && Default(column) == "\"\"")
+            return $"{value} is null or \"\" ? (IsNew ? \"\" : null) : {value}";
         if (type == "string?")
             return $"{value} is \"\" ? null : {value}";
         if (type == "byte[]")
@@ -459,6 +684,9 @@ public sealed class Model
 
     /// <summary>A name's possessive: Orders', Order's.</summary>
     public static string Possessive(string name) => name.EndsWith("s") ? name + "'" : name + "'s";
+
+    // A name with its article: an Employee, a Category; a User, a Unit, as they're said
+    private static string A(string name) => (Regex.IsMatch(name, "^([aeio]|u(?!ni|s[aeiu]|til))", RegexOptions.IgnoreCase) ? "an " : "a ") + name;
 
     /// <summary>A sentence's list: "A", "A and B", "A, B and C".</summary>
     public static string And(IEnumerable<string> items)

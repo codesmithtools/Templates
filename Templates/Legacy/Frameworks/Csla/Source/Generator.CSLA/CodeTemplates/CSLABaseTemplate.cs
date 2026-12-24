@@ -210,7 +210,7 @@ namespace Generator.CSLA.CodeTemplates {
             if (CodeTemplateInfo == null)
                 return;
 
-            if (CodeTemplateInfo.TargetLanguage.ToUpper() == "VB")
+            if (CodeTemplateInfo.TargetLanguage.ToUpperInvariant() == "VB")
                 Configuration.Instance.TargetLanguage = Language.VB;
             else
                 Configuration.Instance.TargetLanguage = Language.CSharp;

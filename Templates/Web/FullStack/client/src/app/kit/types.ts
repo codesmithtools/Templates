@@ -27,13 +27,16 @@ export interface Field<R = Row> {
   defaulted?: boolean;
   /** Part of the primary key: set when the row's made, never changed. */
   key?: boolean;
+  /** Set when the row's made and never changed, though it isn't the key: other tables refer to it. */
+  fixed?: boolean;
   /** The database fills it in (an identity, a computed column): never edited. */
   generated?: boolean;
   maxLength?: number;
   /** A bit string's bits, where it has just so many (PostgreSQL's bit(8)). */
   minLength?: number;
-  min?: number;
-  max?: number;
+  /** The least and the most a whole number is (a bigint's as text). */
+  min?: number | string;
+  max?: number | string;
   precision?: number;
   scale?: number;
   /** A new row's value ("now" for the time; a list's items). */
@@ -45,6 +48,12 @@ export interface Field<R = Row> {
   /** A date and time with a time zone (timestamptz, datetimeoffset): the API has it in UTC (or with an offset), the
    * form in the browser's time. */
   zoned?: boolean;
+  /** A date or time that's UTC without saying so (its default is the UTC time): the form shows and sends it as it is, and
+   * Now is UTC's. */
+  utc?: boolean;
+  /** A number the API has as text (a bigint, a decimal of more than 15 digits), as JavaScript's numbers would round it:
+   * it's shown, checked and sent as text. */
+  exact?: boolean;
   sortable?: boolean;
   /** The list's filter by it (its query parameter), where there's one. */
   filter?: string;
@@ -102,6 +111,8 @@ export interface TableDefinition<R, C, U> {
   /** Its icon (icons.tsx). */
   icon: string;
   key: (keyof R & string)[];
+  /** The row's version (a rowversion), which a change sends back: refused where someone else has changed the row since. */
+  version?: keyof R & string;
   /** The fields a row is shown by (none: by its key). */
   display: (keyof R & string)[];
   /** The list's columns. */
@@ -150,7 +161,7 @@ export interface Database {
 }
 
 /** A form's value of a field: text as the input has it, a bool, a list's items (as text), or null. */
-export type FormValue = string | boolean | string[] | null;
+export type FormValue = string | boolean | (string | null)[] | null;
 
 /** What a field's input gets (customize.tsx's inputs). */
 export interface InputProps {

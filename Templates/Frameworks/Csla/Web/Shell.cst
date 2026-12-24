@@ -1,4 +1,5 @@
 <%@ CodeTemplate Language="C#" TargetLanguage="Text" Description="A file of the web app's shell (Web/Shell/: its layout, components and theme), as it's written once into {Namespace}.Web: with its namespace." %>
 <%@ Property Name="Source" Type="System.String" Description="The shell's file." %>
 <%@ Property Name="Namespace" Type="System.String" Default="MyApp" Description="The root namespace: PetShop.Web becomes {Namespace}.Web." %>
-<%= System.IO.File.ReadAllText(Source).Replace("PetShop.Web", Namespace + ".Web") %>
+<%@ Property Name="Site" Type="System.String" Default="Site" Description="The class that has the roots' pages (Site.g.cs): another name where a table has Site." %>
+<%= System.Text.RegularExpressions.Regex.Replace(System.IO.File.ReadAllText(Source).Replace("PetShop.Web", Namespace + ".Web"), @"\bSite\.(?=(Name|Roots|Database)\b)", Site + ".") %>

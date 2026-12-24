@@ -267,6 +267,7 @@
     {
         null => b is null ? 0 : 1,
         string s when b is string t => string.Compare(s, t, StringComparison.CurrentCultureIgnoreCase),
+        byte[] x when b is byte[] y => x.AsSpan().SequenceCompareTo(y),
         IComparable c when b is not null && a.GetType() == b.GetType() => c.CompareTo(b),
         _ => b is null ? -1 : string.Compare(a.ToString(), b.ToString(), StringComparison.CurrentCulture),
     });

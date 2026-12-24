@@ -645,7 +645,7 @@ input[type="date"].input, input[type="datetime-local"].input, input[type="time"]
     border: 1px dashed var(--border-strong);
     border-radius: 8px;
 }
-.readonly-value.pending { color: var(--text-4); font-style: italic; }
+.readonly-value.pending { color: var(--text-4); font-style: italic; font-size: 12.5px; white-space: nowrap; overflow: hidden; }
 
 /* a switch */
 .switch-row { display: flex; align-items: center; gap: 10px; height: 36px; }
@@ -830,7 +830,7 @@ input[type="date"].input, input[type="datetime-local"].input, input[type="time"]
 .result-count { font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 .table-card { overflow: hidden; }
-.table-scroll { overflow-x: auto; }
+.table-scroll { position: relative; overflow-x: auto; }
 .table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
 .table th {
     position: sticky; top: 0; z-index: 2;
@@ -957,6 +957,7 @@ input[type="date"].input, input[type="datetime-local"].input, input[type="time"]
 .grid .field.error .input { border-color: color-mix(in srgb, var(--danger) 70%, transparent); background: var(--danger-soft); }
 .grid .field.warning .input { border-color: color-mix(in srgb, var(--warning-icon) 70%, transparent); background: var(--warning-soft); }
 .grid .input[readonly], .grid .input:disabled { border-color: transparent; background: transparent; color: var(--text-3); }
+.grid .combo { min-width: 150px; }
 .grid .readonly-value { height: 32px; background: transparent; border-color: transparent; padding: 0 11px; }
 .grid .row-actions { display: inline-flex; gap: 2px; opacity: 0; transition: opacity var(--fast) var(--ease); }
 .grid tr.grid-row:hover .row-actions, .grid tr.grid-row:focus-within .row-actions, .grid tr.grid-row.expanded .row-actions { opacity: 1; }
@@ -974,7 +975,9 @@ input[type="date"].input, input[type="datetime-local"].input, input[type="time"]
 .grid tr.detail .fields .field.error .input { border-color: var(--danger); background: var(--surface); }
 .grid tr.detail .fields .input[readonly] { background: var(--surface-2); border-style: dashed; box-shadow: none; }
 .grid tr.detail .grid .input { background: var(--surface); }
-.grid-scroll { overflow-x: auto; }
+.grid-scroll { position: relative; overflow-x: auto; } /* relative: what only a screen reader reads stays inside it, or a phone scrolls sideways */
+.grid-scroll:has(.listbox) { overflow: clip visible; } /* a lookup's open list isn't cut off at the last row */
+@media (max-width: 760px) { .grid-scroll:has(.listbox) { overflow-x: auto; padding-bottom: 290px; } }
 .grid .new-tag { font-family: var(--font); font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; }
 .grid .lock-cell { display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; color: var(--text-2); font-family: var(--mono); font-size: 12.5px; }
 .grid .lock-cell .icon { color: var(--text-4); }

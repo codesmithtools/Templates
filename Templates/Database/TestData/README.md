@@ -25,9 +25,13 @@ var values = Data.Products.Build();                                         // n
 ```
 
 - **Each value fits its column:** its type, its length (`varchar(5)`; a `char(5)` gets five characters, as the
-  database pads it), its precision and scale (`decimal(10,2)`) and whether it can be null. A column's name picks the
-  kind of value where it says what it holds: `Email`, `FirstName`, `City`, `Zip`, `Phone`, `Image`, `Locale`. The rules
-  are [Bogus](https://github.com/bchavez/Bogus) rules.
+  database pads it), its precision and scale (`decimal(10,2)`), an enum's values, and whether it can be null. A
+  column's name picks the kind of value where it says what it holds: `Email`, `FirstName`, `City`, `Zip`, `Phone`,
+  `Image`, `Locale`. The rules are [Bogus](https://github.com/bchavez/Bogus) rules. A `CHECK` isn't in the schema: a
+  text column whose name says nothing has its default (`'home'`), and any other rule is yours to give (`Configure`,
+  below). If a required column has no rule, or the schema lists partitions without their bounds, generation warns
+  and leaves out that table's tests. Its builder is still available for your own tests. For a table with a single
+  byte key and no parent, `BuildAsync` checks which keys are already in use before picking one.
 - **Keys and unique columns are new each time:** a code for `CategoryId varchar(10)`, a random part in front of a
   username. The database numbers an identity (`AUTOINCREMENT`, `IDENTITY`, `serial`) itself.
 - **Foreign keys refer to rows that are there.** `CreateAsync` and `BuildAsync` make the rows a row refers to first
@@ -97,6 +101,13 @@ classes of your own that derive from `DatabaseTest`.
 | `TestData.csp` | Generates both from the PetShop sample database in this folder (`PetShop.db3`, SQLite). |
 | `global.json` | `dotnet test` runs xUnit v3 on Microsoft.Testing.Platform. |
 | `Tests/SqliteTypes.cs` | Dapper type handlers for what SQLite stores loosely (the Dapper sample's). |
+
+In the folder of a .NET project, which would compile the templates' own code too, leave it out in the `.csproj`
+(`cs sample new` says the line, with the folder's path):
+
+```xml
+<ItemGroup><Compile Remove="TestData/Fakes.cs;TestData/Names.cs;TestData/Tests/**" /></ItemGroup>
+```
 
 To test your own database, change the data source in `TestData.csp`, the namespaces, and `DatabaseTest`, which says
 how a test gets its database: a copy of a SQLite file, or a database in a container, with a `TransactionScope` per test

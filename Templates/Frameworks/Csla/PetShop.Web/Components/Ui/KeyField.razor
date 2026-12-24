@@ -1,0 +1,44 @@
+@* A key that's a GUID or bytes (base64): text that isn't one says so, and leaves the property as it was. *@
+@inherits FieldBase
+
+<FieldFrame Field="this">
+    <input id="@Id" class="input mono" type="text" value="@_text" @oninput="OnInput" @onblur="Touch" readonly="@(!CanWrite)"
+           placeholder="@Placeholder" autocomplete="off" spellcheck="false" aria-label="@(Compact ? LabelText : null)"
+           aria-invalid="@(Invalid ? "true" : null)" aria-describedby="@MessageId" aria-required="@(Required ? "true" : null)" />
+</FieldFrame>
+
+@code {
+    private string _text = "";
+    private object? _shown;
+
+    protected override void OnParametersSet()
+    {
+        // the property changed under the field (a revert, a save): show it
+        if (Equals(Info.Value, _shown))
+            return;
+        _shown = Info.Value;
+        _text = KeyText.Of(_shown);
+        InputError = null;
+    }
+
+    private void OnInput(ChangeEventArgs e)
+    {
+        _text = e.Value?.ToString() ?? "";
+        if (_text.Trim().Length == 0 && IsNullable)
+            Set(null);
+        else if (ValueType == typeof(Guid) && Guid.TryParse(_text, out var guid))
+            Set(guid);
+        else if (ValueType == typeof(byte[]) && KeyText.TryBytes(_text, out var bytes))
+            Set(bytes);
+        else
+            InputError = ValueType == typeof(Guid) ? "Enter a GUID, like 3f2504e0-4f89-11d3-9a0c-0305e82c3301." : "Enter bytes, as base64 text.";
+        Touch();
+    }
+
+    private void Set(object? value)
+    {
+        InputError = null;
+        _shown = value;
+        Info.Value = value;
+    }
+}

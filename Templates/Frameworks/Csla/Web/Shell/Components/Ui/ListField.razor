@@ -1,6 +1,6 @@
 @* A list property (an array column, PostgreSQL's text[] or int[]): a text area, one item a line (blank lines are left
-   out). Each keystroke sets the property, unless a line isn't one of the list's type (a number), which it says first;
-   CSLA then checks its rules. Csla.cst wrote this file once: it's yours. *@
+   out, unless the list has items without a value: they're those). Each keystroke sets the property, unless a line isn't
+   one of the list's type (a number), which it says first; CSLA then checks its rules. Csla.cst wrote this file once: it's yours. *@
 @inherits FieldBase
 @using System.ComponentModel
 @using System.Globalization
@@ -15,6 +15,7 @@
 @code {
     private string _text = "";
     private object? _shown;
+    private bool _nulls; // the list has items without a value (null), a blank line each
 
     /// <summary>Codes or keys: monospaced.</summary>
     [Parameter] public bool Mono { get; set; }
@@ -39,8 +40,9 @@
         if (!ReferenceEquals(Info.Value, _shown))
         {
             _shown = Info.Value;
-            _text = string.Join("\n", ((Info.Value as System.Collections.IEnumerable) ?? Array.Empty<object>()).Cast<object?>()
-                .Select(item => Convert.ToString(item, CultureInfo.CurrentCulture) ?? ""));
+            var shown = ((Info.Value as System.Collections.IEnumerable) ?? Array.Empty<object>()).Cast<object?>().ToList();
+            _nulls = shown.Contains(null);
+            _text = string.Join("\n", shown.Select(item => Convert.ToString(item, CultureInfo.CurrentCulture) ?? ""));
             InputError = null;
         }
     }
@@ -50,17 +52,21 @@
         _text = e.Value as string ?? "";
         var type = ItemType;
         var converter = TypeDescriptor.GetConverter(type);
-        var lines = _text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Trim().Length > 0).ToList();
+        var lines = _text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => _nulls || line.Trim().Length > 0).ToList();
+        if (_nulls && _text.Length == 0)
+            lines.Clear();
         var items = Array.CreateInstance(type, lines.Count);
         for (int i = 0; i < lines.Count; i++)
         {
+            if (lines[i].Trim().Length == 0)
+                continue; // null
             try
             {
                 items.SetValue(type == typeof(string) ? lines[i] : converter.ConvertFromString(null, CultureInfo.CurrentCulture, lines[i].Trim()), i);
             }
             catch (Exception)
             {
-                InputError = $"\"{lines[i].Trim()}\" isn't {Article(type)}.";
+                InputError = $"\"{lines[i].Trim()}\" isn't {Article(Nullable.GetUnderlyingType(type) ?? type)}.";
                 Touch();
                 return;
             }

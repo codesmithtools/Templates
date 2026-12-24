@@ -70,11 +70,11 @@ namespace QuickStartUtils
 
         public static string FindFileInDirectory(string find, string path)
         {
-            find = find.ToLower();
+            find = find.ToLowerInvariant();
             string[] fileEntries = Directory.GetFiles(path);
             foreach (string fileName in fileEntries)
             {
-                if (fileName.ToLower().Contains(find))
+                if (fileName.ToLowerInvariant().Contains(find))
                     return fileName;
             }
             return String.Empty;

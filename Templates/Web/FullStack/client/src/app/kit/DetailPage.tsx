@@ -3,7 +3,7 @@
 import { Value } from "./cells.tsx";
 import { appName, fieldNamed, resolve, tableNamed } from "./config.ts";
 import { useQuery, useReferences } from "./data.ts";
-import { formatCount, isNumeric, keyFromParams, keyOf, keyText, rowLabel, rowPath, rowTitle } from "./format.ts";
+import { formatCount, isNumeric, keyFromParams, keyOf, keyText, rowLabel, rowPath, rowTitle, sameRow } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { deleteRow, errorText } from "./ListPage.tsx";
 import { toast } from "./overlays.tsx";
@@ -51,10 +51,10 @@ function Children({ parent, row, relation }: { parent: Table; row: Row; relation
               <tr>{columns.map((field) => <th key={field.name} scope="col" className={cx(isNumeric(field) && !field.mono && "is-num")}><span className="grid__heading">{field.label}</span></th>)}<th aria-hidden="true" /></tr>
             </thead>
             <tbody>
-              {query.shown.items.map((item) => {
+              {query.shown.items.map((item, i) => {
                 const path = child.key.length ? rowPath(child, item) : undefined;
                 return (
-                  <tr key={keyText(child, item)} className={cx(path && "is-link")} onClick={(event) => path && !(event.target as HTMLElement).closest("a, button") && void navigate(path)}>
+                  <tr key={path ?? i} className={cx(path && "is-link")} onClick={(event) => path && !(event.target as HTMLElement).closest("a, button") && void navigate(path)}>
                     {columns.map((field, c) => (
                       <td key={field.name} className={cx(isNumeric(field) && !field.mono && "is-num", c === 0 && "is-first", child.display[0] === field.name && "is-display")}>
                         {c === 0 && path
@@ -82,7 +82,7 @@ export function DetailPage(props: PageProps & { table: Table }) {
   const key = keyFromParams(table, props.params);
   const label = keyText(table, key);
   const query = useQuery<Row | undefined>(`${table.name}:get:${JSON.stringify(key)}`, () => table.api.get!(key));
-  const row = query.shown && keyText(table, query.shown) === label ? query.shown : query.data;
+  const row = query.shown && sameRow(table, query.shown, key) ? query.shown : query.data;
   const references = useReferences(table, row ? [row] : []);
   useShortcut("e", () => void navigate(`${rowPath(table, key)}/edit`), { enabled: !!row && !!table.api.update });
   useShortcut("backspace, delete", () => row && void deleteRow(table, row, { after: () => void navigate(`/${table.name}`, { force: true }) }), { enabled: !!row && !!table.api.delete });

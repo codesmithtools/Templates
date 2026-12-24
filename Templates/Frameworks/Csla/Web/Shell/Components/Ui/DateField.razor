@@ -5,6 +5,7 @@
 <FieldFrame Field="this">
     <input id="@Id" class="input" type="@InputType" value="@Text" @onchange="OnChange" @onblur="Touch" readonly="@(!CanWrite)"
            aria-label="@(Compact ? LabelText : null)" aria-invalid="@(Invalid ? "true" : null)"
+           step="@(TimeOnlyValue || WithTime ? "any" : null)"
            aria-describedby="@MessageId" aria-required="@(Required ? "true" : null)" />
 </FieldFrame>
 
@@ -16,15 +17,22 @@
 
     private string InputType => TimeOnlyValue ? "time" : WithTime ? "datetime-local" : "date";
 
-    private string Format => WithTime ? "yyyy-MM-ddTHH:mm" : "yyyy-MM-dd";
+    // seconds where it has them: changing the day keeps the time
+    private string Format(TimeSpan time) => !WithTime ? "yyyy-MM-dd" : "yyyy-MM-dd'T'" + TimeFormat(time);
+
+    private static string TimeFormat(TimeSpan time) => time.Ticks % TimeSpan.TicksPerMinute == 0 ? "HH:mm" : time.Ticks % TimeSpan.TicksPerSecond == 0 ? "HH:mm:ss" : "HH:mm:ss.fff";
 
     private string Text => Info.Value switch
     {
-        DateTime d => d.ToString(Format, CultureInfo.InvariantCulture),
-        DateTimeOffset d => d.ToString(Format, CultureInfo.InvariantCulture),
+        // not set yet: 0001-01-01
+        DateTime d when d == default => "",
+        DateTimeOffset d when d == default => "",
+        DateOnly d when d == default => "",
+        DateTime d => d.ToString(Format(d.TimeOfDay), CultureInfo.InvariantCulture),
+        DateTimeOffset d => d.ToString(Format(d.TimeOfDay), CultureInfo.InvariantCulture),
         DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        TimeOnly t => t.ToString("HH:mm", CultureInfo.InvariantCulture),
-        TimeSpan t => t.ToString(@"hh\:mm", CultureInfo.InvariantCulture),
+        TimeOnly t => t.ToString(TimeFormat(t.ToTimeSpan()), CultureInfo.InvariantCulture),
+        TimeSpan t when t >= TimeSpan.Zero && t < TimeSpan.FromDays(1) => TimeOnly.FromTimeSpan(t).ToString(TimeFormat(t), CultureInfo.InvariantCulture),
         _ => "",
     };
 
@@ -49,7 +57,9 @@
             var t when t == typeof(DateOnly) => DateOnly.Parse(text, invariant),
             var t when t == typeof(TimeOnly) => TimeOnly.Parse(text, invariant),
             var t when t == typeof(TimeSpan) => TimeSpan.Parse(text, invariant),
-            var t when t == typeof(DateTimeOffset) => new DateTimeOffset(DateTime.Parse(text, invariant)),
+            // its own offset stays
+            var t when t == typeof(DateTimeOffset) => Info.Value is DateTimeOffset was && was != default
+                ? new DateTimeOffset(DateTime.Parse(text, invariant), was.Offset) : new DateTimeOffset(DateTime.Parse(text, invariant)),
             _ => DateTime.Parse(text, invariant),
         };
         InputError = null;

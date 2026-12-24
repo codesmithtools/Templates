@@ -3,17 +3,36 @@
 
 <FieldFrame Field="this" NoStateIcon>
     <div class="switch-row">
-        <button id="@Id" type="button" class="switch" role="switch" aria-checked="@(On ? "true" : "false")"
-                aria-label="@(Compact ? LabelText : null)" disabled="@(!CanWrite)" @onclick="Toggle"></button>
-        @if (!Compact)
+        @if (IsNullable)
         {
-            <span class="switch-text">@(On ? "Yes" : "No")</span>
+            <select id="@Id" value="@Selection" disabled="@(!CanWrite)" @onchange="Choose">
+                <option value="">Not set</option>
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+            </select>
+        }
+        else
+        {
+            <button id="@Id" type="button" class="switch" role="switch" aria-checked="@(On ? "true" : "false")"
+                aria-label="@(Compact ? LabelText : null)" disabled="@(!CanWrite)" @onclick="Toggle"></button>
+            @if (!Compact)
+            {
+                <span class="switch-text">@(On ? "Yes" : "No")</span>
+            }
         }
     </div>
 </FieldFrame>
 
 @code {
     private bool On => Info.Value is true;
+
+    private string Selection => Info.Value is bool value ? (value ? "true" : "false") : "";
+
+    private void Choose(ChangeEventArgs e)
+    {
+        Info.Value = bool.TryParse(e.Value?.ToString(), out bool value) ? value : null;
+        Touch();
+    }
 
     private void Toggle()
     {

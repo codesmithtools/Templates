@@ -23,31 +23,31 @@
 <% IF IncludeDrop THEN %>
 	<% IF IncludeDelete THEN %>
 		/****** Object:  Stored Procedure <%= SourceTable.Owner %>.Delete<%= SourceTable.Name %>    Script Date: <%= DateTime.Now.ToLongDateString() %> ******/
-		if exists (select * from dbo.sysobjects where id = object_id(N'[dbo].[Delete<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
+		if exists (select * from dbo.sysobjects where id = object_id(N'[<%= SourceTable.Owner %>].[Delete<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
 		drop procedure [<%= SourceTable.Owner %>].[Delete<%= SourceTable.Name %>]
 		GO
 	<% END IF %>
 	<% IF IncludeGet THEN %>
 		/****** Object:  Stored Procedure <%= SourceTable.Owner %>.Get<%= SourceTable.Name %>    Script Date: <%= DateTime.Now.ToLongDateString() %> ******/
-		if exists (select * from dbo.sysobjects where id = object_id(N'[dbo].[Get<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
+		if exists (select * from dbo.sysobjects where id = object_id(N'[<%= SourceTable.Owner %>].[Get<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
 		drop procedure [<%= SourceTable.Owner %>].[Get<%= SourceTable.Name %>]
 		GO
 	<% END IF %>
 	<% IF IncludeGetList THEN %>
 		/****** Object:  Stored Procedure <%= SourceTable.Owner %>.Get<%= SourceTable.Name %>List    Script Date: <%= DateTime.Now.ToLongDateString() %> ******/
-		if exists (select * from dbo.sysobjects where id = object_id(N'[dbo].[Get<%= SourceTable.Name %>List]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
+		if exists (select * from dbo.sysobjects where id = object_id(N'[<%= SourceTable.Owner %>].[Get<%= SourceTable.Name %>List]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
 		drop procedure [<%= SourceTable.Owner %>].[Get<%= SourceTable.Name %>List]
 		GO
 	<% END IF %>
 	<% IF IncludeInsert THEN  %>
 		/****** Object:  Stored Procedure <%= SourceTable.Owner %>.Insert<%= SourceTable.Name %>    Script Date: <%= DateTime.Now.ToLongDateString() %> ******/
-		if exists (select * from dbo.sysobjects where id = object_id(N'[dbo].[Insert<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
+		if exists (select * from dbo.sysobjects where id = object_id(N'[<%= SourceTable.Owner %>].[Insert<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
 		drop procedure [<%= SourceTable.Owner %>].[Insert<%= SourceTable.Name %>]
 		GO
 	<% END IF %>
 	<% IF IncludeUpdate THEN  %>
 		/****** Object:  Stored Procedure <%= SourceTable.Owner %>.Update<%= SourceTable.Name %>    Script Date: <%= DateTime.Now.ToLongDateString() %> ******/
-		if exists (select * from dbo.sysobjects where id = object_id(N'[dbo].[Update<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
+		if exists (select * from dbo.sysobjects where id = object_id(N'[<%= SourceTable.Owner %>].[Update<%= SourceTable.Name %>]') and OBJECTPROPERTY(id, N'IsProcedure') = 1)
 		drop procedure [<%= SourceTable.Owner %>].[Update<%= SourceTable.Name %>]
 		GO
 	<% END IF %>

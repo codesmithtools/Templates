@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using CodeSmith.Engine;
 using SchemaExplorer;
 
@@ -14,8 +15,44 @@ public static class Fakes
     /// <summary>The builder's class: OrderBuilder.</summary>
     public static string Builder(TableSchema table) => Names.Entity(table) + "Builder";
 
-    /// <summary>The builder's property on TestData: the record's plural (Orders, Categories).</summary>
-    public static string Builders(TableSchema table) => StringUtil.ToPlural(Names.Entity(table));
+    /// <summary>The record's type, as the builders and tests write it: its name, with its namespace in front where the
+    /// name is something else there: a type they import (Bogus's DataSet), one of theirs, or a namespace (Data, in
+    /// PetShop.Tests).</summary>
+    public static string Record(TableSchema table, string space, string dataSpace)
+    {
+        string name = Names.Entity(table);
+        return Used.Contains(name) || (space + "." + dataSpace).Split('.').Contains(name) || table.Database.Tables.Cast<TableSchema>().Any(t => Builder(t) == name || Tests(t) == name)
+            ? dataSpace + "." + name : name;
+    }
+
+    // found by building the tests with a table for each name they see
+    private static readonly HashSet<string> Used = new HashSet<string>
+    {
+        "Dapper", "DatabaseTest", "DataSet", "EventWaitHandleAcl", "Fake", "IAsyncLifetime", "IServiceProvider", "Microsoft", "MutexAcl", "Parallel",
+        "ParallelLoopResult", "ParallelLoopState", "SemaphoreAcl", "SequencePosition", "System", "TestContext", "TestData", "UriTypeConverter", "Xunit",
+    };
+
+    /// <summary>The variable a row is in: the record's name (order), or changeRow where the builders and tests have a
+    /// variable of that name.</summary>
+    public static string Row(TableSchema table) =>
+        Names.Parameter(Names.Entity(table)) is var name && name is "change" or "changed" or "repository" ? name + "Row" : name;
+
+    /// <summary>The builder's property on TestData: the record's plural (Orders, Categories), or OrderRows where TestData or
+    /// another table has that name.</summary>
+    public static string Builders(TableSchema table) => BuilderNames.GetValue(table.Database.Tables, tables =>
+    {
+        var taken = new HashSet<string> { "Connection", "ReuseParents", "Seed", "TestData", "Today" };
+        return tables.Cast<TableSchema>().ToDictionary(t => (t.Owner, t.Name), t =>
+        {
+            string name = StringUtil.ToPlural(Names.Entity(t));
+            for (int i = 1; !taken.Add(name); i++)
+                name = Names.Entity(t) + "Rows" + (i > 1 ? i.ToString() : "");
+            return name;
+        });
+    })[(table.Owner, table.Name)];
+
+    private static readonly ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), string>> BuilderNames =
+        new ConditionalWeakTable<TableSchemaCollection, Dictionary<(string, string), string>>();
 
     /// <summary>The test class: OrderRepositoryTests.</summary>
     public static string Tests(TableSchema table) => Names.Repository(table) + "Tests";
@@ -78,7 +115,7 @@ public static class Fakes
             .ToList();
         var parents = new List<Parent>();
         // names the builder's methods use themselves: their parameters, locals and fields, and the row's
-        var taken = new HashSet<string> { "change", "cancellationToken", "data", "random", "repository", "rows", Names.Parameter(Names.Entity(table)) };
+        var taken = new HashSet<string> { "change", "cancellationToken", "data", "random", "repository", "rows", Row(table) };
         if (Names.GeneratedKey(table) is ColumnSchema newKey)
             taken.Add(Names.Parameter(Names.Property(newKey)));
         foreach (var key in keys)
@@ -147,15 +184,40 @@ public static class Fakes
 
     // ---------------------------------------------------------------- rules
 
-    // A PostgreSQL enum (CREATE TYPE ... AS ENUM): a string to .NET, of a user-defined type. A MySQL enum or set: its
-    // values are in CS_ColumnType, but in capitals, and the column reads back the value as it declares it.
-    private static bool IsEnum(ColumnSchema column) =>
-        column.GetClrType(TypeMapping.Modern) == typeof(string) && Names.ProviderName(column.Table.Database) switch
-        {
-            "PostgreSQLSchemaProvider" => System.Convert.ToString(column.ExtendedProperties["CS_SystemType"]?.Value) == "USER-DEFINED",
-            "MySQLSchemaProvider" => new[] { "enum", "set" }.Contains((column.NativeType ?? "").ToLowerInvariant()),
-            _ => false,
-        };
+    // An enum's values (PostgreSQL's CREATE TYPE ... AS ENUM, MySQL's ENUM and SET), as the provider gives them
+    // (CS_EnumValues: 'home','work'); null for another column.
+    private static List<string> EnumValues(ColumnSchema column)
+    {
+        string values = Convert.ToString(column.ExtendedProperties["CS_EnumValues"]?.Value);
+        return string.IsNullOrEmpty(values) ? null :
+            System.Text.RegularExpressions.Regex.Matches(values, "'((?:[^']|'')*)'").Select(m => m.Groups[1].Value.Replace("''", "'")).ToList();
+    }
+
+    // A string whose values only the database knows: a PostgreSQL type of its own (an enum, tsquery), or a MySQL enum or
+    // set, without its values
+    private static bool IsOwnType(ColumnSchema column) => Names.ProviderName(column.Table.Database) switch
+    {
+        "PostgreSQLSchemaProvider" => Convert.ToString(column.ExtendedProperties["CS_SystemType"]?.Value) == "USER-DEFINED",
+        "MySQLSchemaProvider" => new[] { "enum", "set" }.Contains((column.NativeType ?? "").ToLowerInvariant()),
+        _ => false,
+    };
+
+    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    // A text column's default, where it's a value ('home'): one the column takes, whatever a CHECK says of it.
+    private static string DefaultText(ColumnSchema column)
+    {
+        string text = (Convert.ToString(column.ExtendedProperties["CS_Default"]?.Value, CultureInfo.InvariantCulture) ?? "").Trim();
+        while (text.StartsWith("(") && text.EndsWith(")"))
+            text = text.Substring(1, text.Length - 2).Trim();
+        var quoted = System.Text.RegularExpressions.Regex.Match(text, @"^N?'((?:[^']|'')+)'(::[\w\s""]+)?$");
+        if (quoted.Success)
+            return Literal(quoted.Groups[1].Value.Replace("''", "'"));
+        // MySQL's is the value, unless it's an expression
+        bool value = Names.ProviderName(column.Table.Database) == "MySQLSchemaProvider" && System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\w\- ]+$") &&
+            !(Convert.ToString(column.ExtendedProperties["CS_ColumnExtra"]?.Value) ?? "").ToUpperInvariant().Contains("DEFAULT_GENERATED");
+        return value ? Literal(text) : null;
+    }
 
     // JSON (MySQL's json, PostgreSQL's json and jsonb): a document, which other text isn't
     private static bool IsJson(ColumnSchema column) => new[] { "json", "jsonb" }.Contains((column.NativeType ?? "").ToLowerInvariant());
@@ -169,13 +231,17 @@ public static class Fakes
     /// The Bogus rule for a column's value, as the C# after "f =>" (f is the Faker): a value that fits the column (its
     /// type, its length, its precision and scale), from its name where that says what it holds (Email, City, Phone),
     /// and one of its own where the column is in the primary key or a unique index. Null for a column the database
-    /// writes (an identity, a computed column, a rowversion), and for a type with no rule (Configure can give one): a
-    /// PostgreSQL or MySQL enum's too (and a MySQL set's), a string whose values only the database knows. A JSON
-    /// column's is a JSON string ("word"), which reads back as it was written.
+    /// writes (an identity, a computed column, a rowversion), and for a type with no rule (Configure can give one). An
+    /// enum's or a SET's is one of its values, and an array has two items. A JSON column's is a JSON string ("word"),
+    /// which reads back as it was written.
     /// </summary>
     public static string Rule(ColumnSchema column)
     {
-        if (!Names.Written(column) || IsEnum(column))
+        if (!Names.Written(column))
+            return null;
+        if (column.GetClrType(TypeMapping.Modern) == typeof(string) && EnumValues(column) is { Count: > 0 } values)
+            return "f.PickRandom(" + string.Join(", ", values.Select(Literal)) + ")";
+        if (column.GetClrType(TypeMapping.Modern) == typeof(string) && IsOwnType(column))
             return null;
         string name = Plain(column.Name);
         bool unique = IsUnique(column);
@@ -188,7 +254,7 @@ public static class Fakes
                     return "Fake.Code(f, " + column.Size + ")";
                 if (IsJson(column))
                     return "\"\\\"\" + f.Lorem.Word() + \"\\\"\"";
-                return Text(name, Plain(column.Table.Name), column.Size, unique);
+                return Text(name, Plain(column.Table.Name), column.Size, unique, DefaultText(column));
             case "char":
                 return "f.Random.Char('A', 'Z')";
             case "bool":
@@ -198,17 +264,20 @@ public static class Fakes
             case "sbyte":
                 return "f.Random.SByte(1, 100)";
             case "short":
-                return unique ? "f.Random.Short(1)" : "f.Random.Short(1, " + Small(name, 10_000) + ")";
+                return IsYear(column) ? "f.Random.Short(1970, 2100)" : unique ? "f.Random.Short(1)" : "f.Random.Short(1, " + Small(name, 10_000) + ")";
             case "ushort":
                 return "f.Random.UShort(1, " + Small(name, 10_000) + ")";
             case "int":
-                return unique ? "f.Random.Int(1)" : "f.Random.Int(1, " + Small(name, 10_000) + ")";
+                return IsYear(column) ? "f.Random.Int(1970, 2100)" : unique ? "f.Random.Int(1)" : "f.Random.Int(1, " + Small(name, 10_000) + ")";
             case "uint":
                 return "f.Random.UInt(1, " + Small(name, 10_000) + ")";
             case "long":
                 return unique ? "f.Random.Long(1)" : "f.Random.Long(1, " + Small(name, 1_000_000) + ")";
             case "ulong":
-                return "f.Random.ULong(1, " + Small(name, 1_000_000) + ")";
+                // MySQL's bit(8) is a number too: up to 255
+                return column.NativeType == "bit" && column.Precision is > 0 and < 20
+                    ? "f.Random.ULong(1, " + ((1UL << column.Precision) - 1).ToString(CultureInfo.InvariantCulture) + ")"
+                    : "f.Random.ULong(1, " + Small(name, 1_000_000) + ")";
             case "decimal":
                 string maximum = Maximum(column);
                 return "f.Finance.Amount(" + (Money(name) && maximum != "0.9" ? "1" : "0") + ", " + maximum + (maximum.Contains('.') ? "m" : "") + ", " + Scale(column) + ")";
@@ -230,9 +299,30 @@ public static class Fakes
                 return "f.Random.Guid()";
             case "byte[]":
                 return "f.Random.Bytes(" + (column.Size > 0 ? Math.Min(column.Size, 16) : 16) + ")";
+            case "string[]":
+                return Names.IsText(column) ? "new[] { f.Lorem.Word(), f.Lorem.Word() }" : null;
+            case "int[]":
+                return "new[] { f.Random.Int(1, 100), f.Random.Int(1, 100) }";
+            case "long[]":
+                return "new[] { f.Random.Long(1, 100), f.Random.Long(1, 100) }";
+            case "Guid[]":
+                return "new[] { f.Random.Guid(), f.Random.Guid() }";
+            case "bool[]":
+                return "new[] { f.Random.Bool(), f.Random.Bool() }";
             default:
                 return null;
         }
+    }
+
+    // MySQL's YEAR: 1901 to 2155
+    private static bool IsYear(ColumnSchema column) => string.Equals(column.NativeType, "year", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The columns a row needs and nothing here can make up: a type with no rule. Their rows aren't saved until
+    /// Configure gives them one.</summary>
+    public static List<ColumnSchema> Missing(TableSchema table)
+    {
+        var given = new HashSet<string>(Parents(table).SelectMany(p => p.Columns.Select(c => c.Column.Name)));
+        return table.Columns.Cast<ColumnSchema>().Where(c => CanInsert(table) && Names.Written(c) && !c.AllowDBNull && !given.Contains(c.Name) && Rule(c) == null).ToList();
     }
 
     /// <summary>Whether a new row needs a value of its own: the column is in the primary key or a unique index, and
@@ -246,8 +336,9 @@ public static class Fakes
 
     // Text, from the column's name where that says what it holds (and a name column's from its table's: a supplier's is
     // a company's); cut to the column's length. A unique column's has a random part (Fake.Unique), or is only random
-    // letters and digits where it's a code (CategoryId varchar(10)).
-    private static string Text(string name, string table, int size, bool unique)
+    // letters and digits where it's a code (CategoryId varchar(10)). A column whose name says nothing has its default,
+    // which it takes for sure.
+    private static string Text(string name, string table, int size, bool unique, string otherwise)
     {
         // a size the rules' text can't reach is no limit (text, varchar(max), a long varchar)
         if (size >= 1000)
@@ -277,6 +368,8 @@ public static class Fakes
             null;
         if (unique)
             return code || value == null ? "Fake.Code(f, " + Length(size, 10) + ")" : "Fake.Unique(f, " + value + ", " + Length(size, 0) + ")";
+        if (value == null && !code && otherwise != null)
+            return otherwise;
         if (value == null)
             value = code ? "Fake.Code(f, " + Length(size, 10) + ")" :
                     size > 0 && size <= 3 ? "Fake.Code(f, " + size + ")" :

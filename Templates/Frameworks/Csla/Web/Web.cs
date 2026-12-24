@@ -20,6 +20,11 @@ public static class Web
     /// <summary>One of them: Order, Line item.</summary>
     public static string Singular(TableSchema table) => Words(NameWords.Entity(table));
 
+    /// <summary>An object, or a list of them, as the pages write it: its name, with its namespace in front where a
+    /// namespace the pages are in has it (Shop, in Shop.Web; Pages, a site's).</summary>
+    public static string Object(string name, string space) =>
+        (space + ".Business.Web.Components.Pages").Split('.').Contains(name) ? space + ".Business." + name : name;
+
     public static string ListPage(TableSchema table) => Model.GiveWay(table, Model.Class(table) + "ListPage", Model.Class(table) + "RowsPage");
     public static string EditPage(TableSchema table) => Model.GiveWay(table, Model.Class(table) + "EditPage", Model.Class(table) + "EditorPage");
     public static string Grid(TableSchema table) => Model.GiveWay(table, Model.ChildList(table) + "Grid", Model.ChildList(table) + "RowsGrid");
@@ -65,7 +70,7 @@ public static class Web
 
     // ---- fields ----
 
-    public enum Kind { Text, LongText, Integer, Decimal, Money, Date, DateTime, Time, Bool, Lookup, List, Choice, Unsupported }
+    public enum Kind { Text, LongText, Integer, Decimal, Money, Date, DateTime, Time, Bool, Lookup, List, Choice, Key, Unsupported }
 
     /// <summary>How a column's edited: its type, its size, its name.</summary>
     public static Kind KindOf(Model model, ColumnSchema column)
@@ -96,7 +101,7 @@ public static class Web
             case "bool":
                 return Kind.Bool;
             default:
-                return Kind.Unsupported; // bytes, a Guid, ...: not on the form
+                return Model.KeyInput(column) ? Kind.Key : Kind.Unsupported; // bytes, a Guid, ... that aren't a key's: not on the form
         }
     }
 
@@ -141,6 +146,11 @@ public static class Web
         }
         return null;
     }
+
+    /// <summary>What a column that picks from a list is called, in the list, its filter and the editor: its role, its name's
+    /// words without the ID (BillToId: Bill to; CategoryId: Category).</summary>
+    public static string LookupLabel(ColumnSchema column) =>
+        Model.Friendly(column) is var label && label.EndsWith(" ID") ? label[..^3] : label;
 
     /// <summary>A lookup's field in a page: _categories.</summary>
     public static string LookupField(TableSchema table) => "_" + Camel(Names.Set(table));
@@ -241,7 +251,7 @@ public static class Web
     /// <summary>A list's column's ValueKind.</summary>
     public static string ValueKind(Model model, ColumnSchema column)
     {
-        if (column.IsPrimaryKeyMember && KindOf(model, column) is Kind.Text or Kind.Integer)
+        if (KindOf(model, column) == Kind.Key || column.IsPrimaryKeyMember && KindOf(model, column) is Kind.Text or Kind.Integer)
             return "Key";
         switch (KindOf(model, column))
         {
@@ -272,7 +282,7 @@ public static class Web
             attributes.Add("Kind=\"ValueKind." + valueKind + "\"");
             if (kind is Web.Kind.Decimal or Web.Kind.Money && Web.Scale(column) > 0)
                 attributes.Add("Scale=\"" + Web.Scale(column) + "\"");
-            if (Model.Identity(column))
+            if (model.KeyFromDatabase(column))
                 attributes.Add("PendingText=\"Assigned when it's saved\"");
             else if (Names.IsComputed(column))
                 attributes.Add("Hint=\"The database computes it.\"");
@@ -280,15 +290,19 @@ public static class Web
         }
         if (!compact && Web.Span(model, column) != 2)
             attributes.Add("Span=\"" + Web.Span(model, column) + "\"");
-        if (!column.AllowDBNull && kind != Web.Kind.Bool)
+        if (!column.AllowDBNull && kind != Web.Kind.Bool && !Model.DatabaseDefault(column))
             attributes.Add("Required");
         if (model.KeySetOnce(column))
             attributes.Add("KeySetOnce");
+        else if (model.AlternateKey(column) && !compact)
+            attributes.Add("Help=\"An alternate key: it can't be changed after creation.\"");
+        else if (Model.DatabaseDefault(column) && !compact)
+            attributes.Add("Help=\"Left empty, a new one gets the database's default.\"");
         switch (kind)
         {
             case Web.Kind.Lookup:
-                if (Model.Friendly(column).EndsWith(" ID"))
-                    attributes.Insert(1, "Label=\"" + Singular(LookupOf(model, column)) + "\"");
+                if (Model.Friendly(column) != LookupLabel(column))
+                    attributes.Insert(1, "Label=\"" + LookupLabel(column) + "\"");
                 attributes.Add("Items=\"" + Web.LookupField(Web.LookupOf(model, column)) + "\"");
                 return "<LookupField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Integer:
@@ -309,6 +323,8 @@ public static class Web
                 return "<DateField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Bool:
                 return "<SwitchField " + string.Join(" ", attributes) + " />";
+            case Web.Kind.Key:
+                return "<KeyField " + string.Join(" ", attributes) + " />";
             case Web.Kind.List:
                 return "<ListField " + string.Join(" ", attributes) + " />";
             case Web.Kind.Choice:
@@ -340,8 +356,6 @@ public static class Web
         {
             case "long": return (":long", "long?", "");
             case "int": return (":int", "int?", "");
-            case "short": return (":int", "int?", "(short)");
-            case "byte": return (":int", "int?", "(byte)");
             case "Guid": return (":guid", "Guid?", "");
             case "decimal": return (":decimal", "decimal?", "");
             case "double": return (":double", "double?", "");
@@ -357,9 +371,55 @@ public static class Web
     public static bool ParsesRoute(ColumnSchema column) =>
         RouteParameter(column).Type == "string?" && Model.ParameterType(column) != "string";
 
-    /// <summary>A key's route: {OrderId:long}/{LineNum:int}.</summary>
-    public static string RouteTemplate(IEnumerable<ColumnSchema> key) =>
-        string.Join("/", key.Select(c => "{" + Model.Property(c) + RouteParameter(c).Constraint + "}"));
+    /// <summary>What parses it: DateOnly.TryParse(KeyDay, ..., out var day).</summary>
+    public static string ParseRoute(ColumnSchema column) => Model.IsBytes(column)
+        ? "KeyText.TryBytes(" + KeyParameter(column) + ", out var " + Model.Parameter(column) + ")"
+        : Model.ParameterType(column) + ".TryParse(" + KeyParameter(column) + ", System.Globalization.CultureInfo.InvariantCulture, out var " + Model.Parameter(column) + ")";
+
+    // ---- the app's own class ----
+
+    /// <summary>The class that has the roots' pages (Site.g.cs): Site, or AppSite where a table's object is a Site.</summary>
+    public static string Site(DatabaseSchema database)
+    {
+        var classes = new HashSet<string>(database.Tables.Cast<TableSchema>().Select(Model.Class));
+        string name = classes.Contains("Site") ? "AppSite" : "Site";
+        for (int i = 2; classes.Contains(name); i++)
+            name = "AppSite" + i;
+        return name;
+    }
+
+    /// <summary>A key's route: {KeyOrderId:long}/{KeyLineNum:int}.</summary>
+    public static string RouteTemplate(IEnumerable<ColumnSchema> key, string prefix = "Key") =>
+        string.Join("/", key.Select(c => "{" + prefix + Model.Property(c) + RouteParameter(c).Constraint + "}"));
+
+    /// <summary>A key column's parameter in its page: KeyOrderId, as a page has names of its own (Name, Title, Model).</summary>
+    public static string KeyParameter(ColumnSchema column) => "Key" + Model.Property(column);
+
+    /// <summary>Whether a row's key is one text column, whose value can be a word the addresses have (new): such a row's
+    /// page is at /categories/by-key/new.</summary>
+    public static bool KeyIsText(TableSchema table) =>
+        Model.Key(table) is { Count: 1 } key && Model.ParameterType(key[0]) == "string";
+
+    /// <summary>A row's page's address, as an interpolated string's text: orders/{Url.Segment(row.OrderId)}.</summary>
+    public static string Address(TableSchema table, string row)
+    {
+        var key = Model.Key(table);
+        string first = row + "." + Model.Property(key[0]);
+        return Route(table) + "/" + (KeyIsText(table) ? "{(string.Equals(" + first + ", \"new\", StringComparison.OrdinalIgnoreCase) ? \"by-key/\" : \"\")}" : "") +
+            string.Join("/", key.Select(c => "{Url.Segment(" + row + "." + Model.Property(c) + ")}"));
+    }
+
+    // what a list page has already (ListPage.cs, the page's own)
+    private static readonly HashSet<string> ListNames = new()
+    {
+        "ApplicationContext", "Assets", "Authentication", "CanCreate", "Counts", "EditableType", "Environment", "Filter", "Filtered",
+        "FilterNames", "HiddenColumns", "LoggerFactory", "Lookup", "MoreColumns", "Navigation", "Pick", "Portals", "Problem",
+        "Refreshing", "RendererInfo", "Root", "RowHref", "Rows", "Site", "Url", "ValueKind",
+    };
+
+    /// <summary>A filter's property in its list's page: its column's (CategoryId), with Filter after a name the page has.</summary>
+    public static string FilterProperty(ColumnSchema column) =>
+        ListNames.Contains(Model.Property(column)) ? Model.Property(column) + "Filter" : Model.Property(column);
 
     // ---- words ----
 

@@ -181,22 +181,24 @@ namespace <%= this.ClassNamespace %>
         }
 
 		<% } // if Arguments %>
+#if !NET8_0_OR_GREATER // binary serialization, which .NET 8 and later call obsolete
 		protected <%= this.ClassName %>(SerializationInfo info, StreamingContext context) 
 			: base(info, context)
 		{
 			<% if (this.Arguments != null && this.Arguments.Count > 0) { %>
        		<% foreach(NameValueEntry entry in this.Arguments) { %>
-			this._<%= StringUtil.ToCamelCase(entry.Key)%> = info.GetString("<%= this.ClassName %>_<%= StringUtil.ToPascalCase(entry.Key) %>");
+			this._<%= StringUtil.ToCamelCase(entry.Key)%> = (<%= entry.Value %>)info.GetValue("<%= this.ClassName %>_<%= StringUtil.ToPascalCase(entry.Key) %>", typeof(<%= entry.Value %>));
 			<% } %>
 			<% } // if Arguments %>		
 			base.HResult = _hresult;
 		}
+#endif
 		#endregion		
 		
 		#region "Properties & Operators"
 		<% if (this.Arguments != null && this.Arguments.Count > 0) { %>
        	<% foreach(NameValueEntry entry in this.Arguments) { %>
-		private <%= entry.Value %> _<%= StringUtil.ToCamelCase(entry.Key) %>;
+		private <%= entry.Value %> _<%= StringUtil.ToCamelCase(entry.Key) %><%= entry.Value == "string" ? " = \"\"" : "" %>;
 		
 		public <%= entry.Value %> <%= StringUtil.ToPascalCase(entry.Key) %>
 		{
@@ -237,6 +239,7 @@ namespace <%= this.ClassNamespace %>
 			return sb.ToString();
 		}
 
+#if !NET8_0_OR_GREATER
 		public override void GetObjectData(SerializationInfo info, StreamingContext context) 
 		{ 
 			base.GetObjectData (info, context); 
@@ -246,6 +249,7 @@ namespace <%= this.ClassNamespace %>
 			<% } %>
 			<% } // if Arguments %>
 		} 
+#endif
 
 		#endregion
 		

@@ -29,6 +29,12 @@ public class DBDocumenterTemplate : CodeTemplate
         set => _outputDirectory = value ?? "";
     }
 
+    [Optional]
+    [DefaultValue(true)]
+    [Category("Output")]
+    [Description("Whether the pages name the server, with a page about it for SQL Server: False for a site others can read.")]
+    public bool ShowServer { get; set; } = true;
+
     /// <summary>The output folder, from this page's folder: "" (index.html) or "../" (tables/Account.html).</summary>
     protected virtual string Root => "";
 

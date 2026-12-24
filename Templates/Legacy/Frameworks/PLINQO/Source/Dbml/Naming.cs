@@ -6,21 +6,21 @@ namespace LinqToSqlShared.DbmlObjectModel
     {
         public static string GetModifier(AccessModifier? access)
         {
-            return access.ToString().ToLower();
+            return access.ToString().ToLowerInvariant();
         }
 
         public static string GetModifier(AccessModifier? access, ClassModifier? modifier)
         {
             return !modifier.HasValue
-                       ? access.ToString().ToLower()
-                       : String.Format("{0} {1}", access.ToString().ToLower(), modifier.ToString().ToLower());
+                       ? access.ToString().ToLowerInvariant()
+                       : String.Format("{0} {1}", access.ToString().ToLowerInvariant(), modifier.ToString().ToLowerInvariant());
         }
 
         public static string GetModifier(AccessModifier? access, MemberModifier? modifier)
         {
             return !modifier.HasValue
-                       ? access.ToString().ToLower()
-                       : String.Format("{0} {1}", access.ToString().ToLower(), modifier.ToString().ToLower());
+                       ? access.ToString().ToLowerInvariant()
+                       : String.Format("{0} {1}", access.ToString().ToLowerInvariant(), modifier.ToString().ToLowerInvariant());
         }
 
         public static string GetVisualBasicModifier(AccessModifier? access)

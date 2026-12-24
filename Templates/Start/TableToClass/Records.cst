@@ -16,9 +16,7 @@ RemoveOutput removes it, and cs check says it's out of date. --%>
        var record = Create<RecordTemplate>();
        record.SourceTable = table;
        record.TargetNamespace = TargetNamespace;
-       // a file each: by the table's full name when another schema has a table of the same name (dbo.Person.cs, sales.Person.cs)
-       bool twice = SourceDatabase.Tables.Any(t => t != table && string.Equals(t.Name, table.Name, StringComparison.OrdinalIgnoreCase));
-       string file = Path.Combine(OutputDirectory, (twice ? table.FullName : StringUtil.ToPascalCase(table.Name)) + ".cs");
+       string file = Path.Combine(OutputDirectory, RecordTemplate.FileName(table)); // Record.cst names the records and their files
        record.RenderToFile(file, true);
        written.Add(Path.GetFullPath(file)); %>
 <%= file %>

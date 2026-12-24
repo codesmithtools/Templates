@@ -15,7 +15,7 @@ namespace LinqToSqlShared.DbmlObjectModel
         public void Sort()
         {
             List<Table> tables = new List<Table>(base.Items);
-            tables.Sort(delegate(Table x, Table y) { return x.Name.CompareTo(y.Name); });
+            tables.Sort(delegate(Table x, Table y) { return String.Compare(x.Name, y.Name, StringComparison.InvariantCulture); });
             base.Clear();
             foreach (Table t in tables)
                 base.Add(t);

@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useReferenced } from "./data.ts";
 import { fieldNamed } from "./config.ts";
-import { keyText, lower, rowLabel } from "./format.ts";
+import { fromText, keyText, lower, rowLabel, rowPath } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { errorText } from "./ListPage.tsx";
 import type { InputProps, Paged, Row, Table } from "./types.ts";
@@ -113,7 +113,7 @@ export function Combobox({ id, field, target, column, value, onChange, invalid, 
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
-          placeholder={open ? `Search ${target.title.toLowerCase()}…` : `Choose ${/^[aeiou]/i.test(field.label) ? "an" : "a"} ${lower(field.label)}`}
+          placeholder={open ? `Search ${target.title.toLowerCase()}…` : `Choose ${/^[aeiou]/i.test(target.singular) ? "an" : "a"} ${lower(target.singular)}`}
           value={shownText}
           onChange={(event) => {
             setText(event.target.value);
@@ -152,7 +152,7 @@ export function Combobox({ id, field, target, column, value, onChange, invalid, 
             const key = keyText(target, row);
             return (
               <li
-                key={key}
+                key={rowPath(target, row)}
                 id={`${listId}-${i}`}
                 data-index={i}
                 role="option"
@@ -176,11 +176,5 @@ export function Combobox({ id, field, target, column, value, onChange, invalid, 
 }
 
 // a form's value (text) as the column's type has it: a number for a number
-function cast(table: Table, column: string, value: string | boolean): unknown {
-  const field = fieldNamed(table, column);
-  if (typeof value === "string" && field && (field.kind === "integer" || field.kind === "decimal" || field.kind === "money")) {
-    const number = Number(value);
-    return Number.isNaN(number) ? value : number;
-  }
-  return value;
-}
+const cast = (table: Table, column: string, value: string | boolean): unknown =>
+  typeof value === "string" ? fromText(fieldNamed(table, column), value) : value;

@@ -22,10 +22,17 @@ private void Generate()
 {
     Directory.CreateDirectory(OutputDirectory);
     var written = new HashSet<string>();
+    foreach (string unrelated in Names.Unrelated(SourceDatabase, Exclude))
+        Warning(unrelated);
+    foreach (TableSchema table in Names.Tables(SourceDatabase, Exclude).Where(t => Names.Unkeyable(t) != null))
+        Warning(table.FullName + "'s key has " + Names.Unkeyable(table).Name + " (" + Names.Unkeyable(table).NativeType + "), which EF Core can't have in a key: the entity is keyless, so it's only read.");
+    foreach (TableSchema table in Names.Tables(SourceDatabase, Exclude).Where(t => Names.Entity(t) == ContextName))
+        Warning(table.FullName + "'s entity is " + ContextName + ", as the DbContext is, and one of them has to have another name: set ContextName to another.");
     foreach (TableSchema table in Names.Tables(SourceDatabase, Exclude))
     {
         var entity = Create<EntityTemplate>();
         entity.Table = table;
+        entity.PreserveNetworkPrefixes = true;
         entity.Namespace = Namespace;
         entity.Exclude = Exclude;
         string file = Path.Combine(OutputDirectory, Names.Entity(table) + ".cs");

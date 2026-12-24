@@ -12,9 +12,6 @@ using SchemaExplorer;
 
 public sealed class DocSite
 {
-    // a database's default schemas: names in them go without it
-    private static readonly string[] DefaultOwners = { "", "dbo", "public", "main" };
-
     // types whose size is part of the type (varchar(80)), and those with a precision and scale (decimal(10,2))
     private static readonly string[] SizedTypes =
         { "char", "varchar", "nchar", "nvarchar", "binary", "varbinary", "character", "character varying", "bpchar", "varchar2", "nvarchar2", "raw" };
@@ -66,20 +63,19 @@ public sealed class DocSite
     public int IndexCount => Tables.Sum(t => t.Indexes.Count);
 
     /// <summary>The provider's product: SQL Server, PostgreSQL, MySQL, SQLite, Oracle.</summary>
-    public string Product
+    public string Product => ProductOf(Database);
+
+    private static string ProductOf(DatabaseSchema database)
     {
-        get
-        {
-            string name = Database.Provider?.Name ?? "";
-            if (name == "DdlSchemaProvider") // SQL scripts: their dialect (SqlServer, PostgreSQL, MySQL, SQLite)
-                name = Convert.ToString(Database.ExtendedProperties["CS_Dialect"]?.Value) ?? name;
-            if (name.IndexOf("SQLite", StringComparison.OrdinalIgnoreCase) >= 0) return "SQLite";
-            if (name.IndexOf("PostgreSQL", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Npgsql", StringComparison.OrdinalIgnoreCase) >= 0) return "PostgreSQL";
-            if (name.IndexOf("MySQL", StringComparison.OrdinalIgnoreCase) >= 0) return "MySQL";
-            if (name.IndexOf("Oracle", StringComparison.OrdinalIgnoreCase) >= 0) return "Oracle";
-            if (name.IndexOf("Sql", StringComparison.OrdinalIgnoreCase) >= 0) return "SQL Server";
-            return name.Length > 0 ? name : "Database";
-        }
+        string name = database?.Provider?.Name ?? "";
+        if (name == "DdlSchemaProvider") // SQL scripts: their dialect (SqlServer, PostgreSQL, MySQL, SQLite)
+            name = Convert.ToString(database.ExtendedProperties["CS_Dialect"]?.Value) ?? name;
+        if (name.IndexOf("SQLite", StringComparison.OrdinalIgnoreCase) >= 0) return "SQLite";
+        if (name.IndexOf("PostgreSQL", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Npgsql", StringComparison.OrdinalIgnoreCase) >= 0) return "PostgreSQL";
+        if (name.IndexOf("MySQL", StringComparison.OrdinalIgnoreCase) >= 0) return "MySQL";
+        if (name.IndexOf("Oracle", StringComparison.OrdinalIgnoreCase) >= 0) return "Oracle";
+        if (name.IndexOf("Sql", StringComparison.OrdinalIgnoreCase) >= 0) return "SQL Server";
+        return name.Length > 0 ? name : "Database";
     }
 
     public bool IsSqlServer => Database.Provider?.Name == "SqlSchemaProvider";
@@ -92,7 +88,8 @@ public sealed class DocSite
         (item is TableSchema ? "table:" : item is ViewSchema ? "view:" : item is CommandSchema ? "procedure:" : "object:") + item.FullName +
         (item is CommandSchema command ? "(" + Signature(command) + ")" : "");
 
-    /// <summary>The name a page shows: the object's, with its schema in front unless that's the default (dbo, public).</summary>
+    /// <summary>The name a page shows: the object's, with its schema in front unless that's the database's
+    /// own default (SQL Server's dbo, PostgreSQL's public).</summary>
     public static string Title(SchemaObjectWithOwnerBase item) =>
         IsDefaultOwner(item) ? Name(item) : item.Owner + "." + Name(item);
 
@@ -118,7 +115,14 @@ public sealed class DocSite
     public static string Schema(SchemaObjectWithOwnerBase item) => IsDefaultOwner(item) ? "" : item.Owner;
 
     private static bool IsDefaultOwner(SchemaObjectWithOwnerBase item) =>
-        DefaultOwners.Contains(item.Owner ?? "") || string.Equals(item.Owner, item.Database?.Name, StringComparison.OrdinalIgnoreCase);
+        string.IsNullOrEmpty(item.Owner) || item.Owner == ProductOf(item.Database) switch
+        {
+            "SQL Server" => "dbo",
+            "PostgreSQL" => "public",
+            "SQLite" => "main",
+            "MySQL" => item.Database.Name,
+            _ => null,
+        };
 
     /// <summary>The object's page file, from the output folder: tables/Account.html. Null for one that isn't documented.</summary>
     public string File(SchemaObjectBase item) => _files.TryGetValue(Key(item), out string file) ? file : null;
