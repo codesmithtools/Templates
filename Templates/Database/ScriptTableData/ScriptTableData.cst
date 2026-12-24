@@ -199,7 +199,8 @@ public string GetTableOwner()
 }
 
 // The database's default schema, when SQL Server hasn't one of that name: PostgreSQL's public, SQLite's main. The table
-// is scripted without it. SQL Server's own schemas are always said: dbo, and one that's called main too.
+// is scripted without it unless another schema has a table or view of the same name. Otherwise public.Rates and
+// dbo.Rates could both replace dbo.Rates in SQL Server.
 private string DefaultOwner
 {
 	get
@@ -213,13 +214,12 @@ private string DefaultOwner
 
 public string GetTableOwner(bool includeDot)
 {
-    if (SourceTable.Owner.Length > 0 && SourceTable.Owner != DefaultOwner)
-    {
-        return Quote(SourceTable.Owner) + ".";
-    }
-    else
-    {
+    if (SourceTable.Owner.Length == 0)
         return "";
-    }
+    if (SourceTable.Owner == DefaultOwner && !SourceTable.Database.Tables.Cast<SchemaObjectWithOwnerBase>()
+        .Concat(SourceTable.Database.Views.Cast<SchemaObjectWithOwnerBase>())
+        .Any(item => item.Owner != SourceTable.Owner && string.Equals(item.Name, SourceTable.Name, StringComparison.OrdinalIgnoreCase)))
+        return "";
+    return Quote(SourceTable.Owner) + (includeDot ? "." : "");
 }
 </script>
