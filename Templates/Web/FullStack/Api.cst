@@ -30,8 +30,6 @@ private void Generate()
     string saveRefusal = Web.Own(SourceDatabase, "SaveRefusal");
     string rowCount = Web.Own(SourceDatabase, ApiName + "RowCount");
     Warn();
-    foreach (string unrelated in Names.Unrelated(SourceDatabase, Exclude))
-        Warning(unrelated);
     foreach (TableSchema table in Web.Tables(SourceDatabase, Exclude))
     {
         var endpoints = Create<EndpointsTemplate>();
@@ -185,7 +183,7 @@ private void Warn()
     {
         if (!table.HasPrimaryKey)
             Warning(table.FullName + " has no primary key: the API only lists its rows (no get, create, update or delete), and the UI shows them read-only.");
-        else if (Web.Unaddressable(table) is ColumnSchema part)
+        else if (Names.Unkeyable(table) == null && Web.Unaddressable(table) is ColumnSchema part) // Entities.cst says it of one EF Core can't have
             Warning(table.FullName + "'s key has " + part.Name + " (" + part.NativeType + "), which can't be in a row's address: the API only lists its rows (no get, create, update or delete), and the UI shows them read-only.");
         foreach (ColumnSchema column in table.Columns)
         {

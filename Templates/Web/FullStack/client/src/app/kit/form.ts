@@ -2,7 +2,8 @@
 // kind and limits say before it's sent; then the request's schema (the client's Zod schema) checks the rest. What
 // the API says is wrong (a ProblemDetails) goes back to the fields it names.
 import type { z } from "zod";
-import { formatDecimal, formatInteger, formatMoney } from "./format.ts";
+import { pickedFrom } from "./config.ts";
+import { formatDecimal, formatInteger, formatMoney, fromText } from "./format.ts";
 import type { Field, FieldKind, FormValue, Row, Table } from "./types.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -48,8 +49,10 @@ export const emptyValue = (value: FormValue | undefined): boolean =>
   value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 
 /** A field's value in its input: the API's value as text (a date as its input has it, a zoned one in the browser's
- * time), a bool, a list's items as text, or null. */
-export function toFormValue(field: Field, value: unknown): FormValue {
+ * time), a bool, a list's items as text, or null. A picked row's (config.ts's pickedFrom) is as the API has it, every
+ * digit of a time and its offset: it has to be that row's. */
+export function toFormValue(field: Field, value: unknown, picked = false): FormValue {
+  if (picked) return value === null || value === undefined ? "" : String(value);
   if (field.kind === "boolean") return value === null || value === undefined ? (field.nullable ? null : false) : Boolean(value);
   if (field.kind === "list") return Array.isArray(value) ? value.map((item) => (item === null || item === undefined ? "" : String(item))) : value === null || value === undefined || value === "" ? [] : [String(value)];
   if (value === null || value === undefined) return "";
@@ -78,7 +81,8 @@ export function toFormValue(field: Field, value: unknown): FormValue {
 }
 
 /** A new row's value of a field: its default (now, for "now"), or nothing. */
-export function defaultFormValue(field: Field): FormValue {
+export function defaultFormValue(field: Field, picked = false): FormValue {
+  if (picked) return toFormValue(field, field.default === "now" ? null : field.default, true);
   if (field.kind === "boolean" && field.defaulted && field.default === undefined) return null;
   if (field.default === "now" && ["date", "datetime", "time"].includes(field.kind)) return now(field);
   if (field.default !== undefined) return toFormValue(field, field.default);
@@ -89,7 +93,8 @@ const numeric = (kind: FieldKind | undefined) => kind === "integer" || kind === 
 
 /** A field's input as the API takes it: a number, a bool, text, a list, or null for nothing; undefined to leave it
  * out (a new row's column the database has a default for: it gives it). */
-export function fromFormValue(field: Field, value: FormValue, creating = false): unknown {
+export function fromFormValue(field: Field, value: FormValue, creating = false, picked = false): unknown {
+  if (picked) return !emptyValue(value) ? fromText(field, String(value)) : field.nullable && !(creating && field.defaulted) ? null : undefined;
   if (field.kind === "boolean") return value;
   if (emptyValue(value) && creating && field.defaulted) return undefined;
   if (field.kind === "list") {
@@ -141,7 +146,8 @@ function checkItem(field: Field, item: string): string | undefined {
 
 /** What's wrong with a field's value (undefined: nothing). A new row may leave out what the database has a default
  * for. */
-export function checkField(field: Field, value: FormValue, creating = false): string | undefined {
+export function checkField(field: Field, value: FormValue, creating = false, picked = false): string | undefined {
+  if (picked) return emptyValue(value) && !field.nullable && !(creating && field.defaulted) ? "Required." : undefined;
   if (field.kind === "boolean") return !field.nullable && !(creating && field.defaulted) && value === null ? "Choose yes or no." : undefined;
   if (field.kind === "list") {
     const items = Array.isArray(value) ? value : [];
@@ -171,7 +177,8 @@ export function checkField(field: Field, value: FormValue, creating = false): st
     case "decimal":
     case "money": {
       const clean = text.trim().replace(/[,\s]/g, "");
-      if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(clean)) return field.kind === "money" ? "Enter an amount, like 12.50." : "Enter a number.";
+      // (a float's 1e+21 too)
+      if (!(field.scale === undefined && !field.exact ? /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i : /^[-+]?(\d+\.?\d*|\.\d+)$/).test(clean)) return field.kind === "money" ? "Enter an amount, like 12.50." : "Enter a number.";
       const [whole, fraction = ""] = plain(text).replace("-", "").split(".");
       const decimals = fraction.length;
       if (field.scale !== undefined && decimals > field.scale)
@@ -228,9 +235,10 @@ export function buildRequest(table: Table, values: Record<string, FormValue>, fr
       if (!field.nullable) request[field.name] = from.row[field.name];
       continue;
     }
-    const problem = checkField(field, values[field.name] ?? null, !editing);
+    const picked = pickedFrom(table, field) !== undefined;
+    const problem = checkField(field, values[field.name] ?? null, !editing, picked);
     if (problem) errors[field.name] = problem;
-    const value = fromFormValue(field, values[field.name] ?? null, !editing && !field.nullable);
+    const value = fromFormValue(field, values[field.name] ?? null, !editing && !field.nullable, picked);
     if (value !== undefined) request[field.name] = value;
   }
   const schema: z.ZodType | undefined = editing ? table.update : table.create;
