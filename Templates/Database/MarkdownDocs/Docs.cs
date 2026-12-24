@@ -10,9 +10,6 @@ using SchemaExplorer;
 
 public static class Docs
 {
-    // a database's default schemas: names in them go without it
-    private static readonly string[] DefaultOwners = { "", "dbo", "public", "main" };
-
     // types whose size is part of the type (varchar(80)), and those with a precision and scale (decimal(10,2))
     private static readonly string[] SizedTypes =
         { "char", "varchar", "nchar", "nvarchar", "binary", "varbinary", "character", "character varying", "bpchar", "varchar2", "nvarchar2", "raw" };
@@ -21,11 +18,21 @@ public static class Docs
     // Pages
 
     /// <summary>The name a page shows: the table's (or view's, or procedure's), with its schema in front unless that's
-    /// the database's default (dbo, public), and a procedure's parameter types where another has its name (PostgreSQL's
-    /// overloads: f(integer), f(text)).</summary>
+    /// the database's own default (SQL Server's dbo, PostgreSQL's public), and a procedure's parameter types where
+    /// another has its name (PostgreSQL's overloads: f(integer), f(text)).</summary>
     public static string Title(SchemaObjectWithOwnerBase item) =>
-        (DefaultOwners.Contains(item.Owner ?? "") || item.Owner == item.Database.Name ? item.Name : item.Owner + "." + item.Name) +
+        (IsDefaultOwner(item) ? item.Name : item.Owner + "." + item.Name) +
         (item is CommandSchema command && Overloaded(command) ? "(" + Signature(command) + ")" : "");
+
+    private static bool IsDefaultOwner(SchemaObjectWithOwnerBase item) =>
+        string.IsNullOrEmpty(item.Owner) || item.Owner == Product(item.Database) switch
+        {
+            "SQL Server" => "dbo",
+            "PostgreSQL" => "public",
+            "SQLite" => "main",
+            "MySQL" => item.Database.Name,
+            _ => null,
+        };
 
     /// <summary>A page's path in the output folder: tables/Account.md, views/..., procedures/....</summary>
     public static string Page(SchemaObjectWithOwnerBase item) => Folder(item) + "/" + Files(item)[Key(item)];

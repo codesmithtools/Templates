@@ -7,9 +7,6 @@ using SchemaExplorer;
 
 public static class Names
 {
-    // a database's default schemas: the SQL leaves them out
-    private static readonly string[] DefaultOwners = { "", "dbo", "public", "main" };
-
     // C#'s keywords: a parameter with one's name gets an @
     private static readonly HashSet<string> Keywords = new HashSet<string>
     {
@@ -186,14 +183,31 @@ public static class Names
         }
     }
 
-    /// <summary>The table's SQL name, with its schema unless it's the database's default (dbo, public, MySQL's
-    /// database).</summary>
+    /// <summary>The table's SQL name, with its schema unless that's the database's own default (SQL Server's dbo,
+    /// PostgreSQL's public): main on SQL Server and dbo on PostgreSQL are schemas like any other. The default is said too
+    /// when another schema has a table of that name: which one a bare name means depends on who's connected.</summary>
     public static string Table(TableSchema table)
     {
         string name = Quote(table.Database, table.Name);
-        bool owned = !DefaultOwners.Contains(table.Owner ?? "") && table.Owner != table.Database.Name;
-        return owned ? Quote(table.Database, table.Owner) + "." + name : name;
+        bool bare = string.IsNullOrEmpty(table.Owner) || table.Owner == DefaultSchema(table.Database) && !InSeveralSchemas(table);
+        return bare ? name : Quote(table.Database, table.Owner) + "." + name;
     }
+
+    private static string DefaultSchema(DatabaseSchema database) => ProviderName(database) switch
+    {
+        "SqlSchemaProvider" => "dbo",
+        "PostgreSQLSchemaProvider" => "public",
+        "SQLiteSchemaProvider" => "main",
+        "MySQLSchemaProvider" => database.Name,
+        _ => null,
+    };
+
+    private static bool InSeveralSchemas(TableSchema table) => SharedNames.GetValue(table.Database.Tables, tables => new HashSet<string>(
+        tables.Cast<TableSchema>().GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(t => t.Owner).Distinct().Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase)).Contains(table.Name);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, HashSet<string>> SharedNames =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<TableSchemaCollection, HashSet<string>>();
 
     /// <summary>A column's SQL name.</summary>
     public static string Column(ColumnSchema column) => Quote(column.Table.Database, column.Name);

@@ -11,9 +11,6 @@ using SchemaExplorer;
 
 public static class Names
 {
-    // a database's default schemas: ToTable leaves them out
-    private static readonly string[] DefaultOwners = { "", "dbo", "public", "main" };
-
     /// <summary>Whether a table is left out (Exclude: tables separated by commas, sysdiagrams, aspnet_*), by its name or
     /// its schema and name (dbo.sysdiagrams); * and ? match any characters, in any case.</summary>
     public static bool Excluded(TableSchema table, string exclude) =>
@@ -149,9 +146,26 @@ public static class Names
         }
     }
 
-    /// <summary>The schema for ToTable, or null for a database's default (dbo, public, SQLite's, MySQL's database).</summary>
+    /// <summary>The schema for ToTable, or null for the database's own default (SQL Server's dbo, PostgreSQL's public):
+    /// main on SQL Server and dbo on PostgreSQL are schemas like any other. The default is said too when another schema
+    /// has a table of that name: which one a bare name means depends on who's connected.</summary>
     public static string Schema(TableSchema table) =>
-        DefaultOwners.Contains(table.Owner ?? "") || table.Owner == table.Database.Name ? null : table.Owner;
+        string.IsNullOrEmpty(table.Owner) || table.Owner == DefaultSchema(table.Database) && !InSeveralSchemas(table) ? null : table.Owner;
+
+    private static string DefaultSchema(DatabaseSchema database) => Dialect(database) switch
+    {
+        "SqlServer" => "dbo",
+        "PostgreSQL" => "public",
+        "SQLite" => "main",
+        "MySQL" => database.Name,
+        _ => null,
+    };
+
+    private static bool InSeveralSchemas(TableSchema table) => SharedNames.GetValue(table.Database.Tables, tables => new HashSet<string>(
+        tables.Cast<TableSchema>().GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(t => t.Owner).Distinct().Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase)).Contains(table.Name);
+
+    private static readonly ConditionalWeakTable<TableSchemaCollection, HashSet<string>> SharedNames = new ConditionalWeakTable<TableSchemaCollection, HashSet<string>>();
 
     /// <summary>The columns the entity has a property for: those with a .NET type. A column without one (SQL Server's
     /// geography, hierarchyid or sql_variant, PostgreSQL's point) would be an object, which EF Core can't map: the whole

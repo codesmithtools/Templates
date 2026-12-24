@@ -198,13 +198,22 @@ public string GetTableOwner()
     return GetTableOwner(true);
 }
 
-// A database's default schema, which SQL Server doesn't have: PostgreSQL's public, SQLite's main. The table is
-// scripted without it (dbo is SQL Server's own, and kept).
-private static readonly string[] DefaultOwners = { "public", "main" };
+// The database's default schema, when SQL Server hasn't one of that name: PostgreSQL's public, SQLite's main. The table
+// is scripted without it. SQL Server's own schemas are always said: dbo, and one that's called main too.
+private string DefaultOwner
+{
+	get
+	{
+		string provider = SourceTable.Database.Provider?.Name ?? "";
+		if (provider == "DdlSchemaProvider") // SQL scripts: their dialect
+			provider = Convert.ToString(SourceTable.Database.ExtendedProperties["CS_Dialect"]?.Value) ?? "";
+		return provider.StartsWith("PostgreSQL") ? "public" : provider.StartsWith("SQLite") ? "main" : "";
+	}
+}
 
 public string GetTableOwner(bool includeDot)
 {
-    if (SourceTable.Owner.Length > 0 && !DefaultOwners.Contains(SourceTable.Owner, StringComparer.OrdinalIgnoreCase))
+    if (SourceTable.Owner.Length > 0 && SourceTable.Owner != DefaultOwner)
     {
         return Quote(SourceTable.Owner) + ".";
     }

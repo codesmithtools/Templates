@@ -26,7 +26,8 @@ any culture. The columns the database writes itself are left out (computed ones,
 period). A value T-SQL has no literal for (PostgreSQL's arrays, a time of more than a day) stops it with the column's
 name, before a script is written.
 
-The script names the table as its database does, with its schema: `[dbo].[Product]`. A database's default schema
-that SQL Server doesn't have, PostgreSQL's `public` and SQLite's `main`, is left out: `[product]`. From Oracle, the
+The script names the table as its database does, with its schema: `[dbo].[Product]`. The default schema of a database
+that isn't SQL Server, PostgreSQL's `public` or SQLite's `main`, is left out: `[product]`. A schema that only has such a
+name (`main` in SQL Server, `dbo` in PostgreSQL) is written: `[main].[Rates]`. From Oracle, the
 schema is the table's owner (`[PETSHOP].[PRODUCT]`) and the `USE` line names Oracle's data source: change both to the
 SQL Server database's names before running the script, or create a schema named for the owner there.

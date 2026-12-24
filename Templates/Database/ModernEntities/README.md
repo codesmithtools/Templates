@@ -24,8 +24,10 @@ Core's, for its provider for that database (`UseSqlServer`, `UseNpgsql`, `UseMyS
   or a range) has no property, but a comment where it would be: EF Core can't map an `object`, and the whole model
   would fail (its scaffolding leaves such columns out too). Map one in a partial class of your own (with
   `Microsoft.SqlServer.Types` or NetTopologySuite, say).
-- Each entity's configuration (an `IEntityTypeConfiguration<T>`) maps it to its table (with its schema, unless it's
-  the database's default), its key (composite keys too, in the key's order, which `Find` takes its values in; `HasNoKey` without one), its relationships
+- Each entity's configuration (an `IEntityTypeConfiguration<T>`) maps it to its table (with its schema, unless
+  that's the database's own default, `dbo` in SQL Server and `public` in PostgreSQL, and no other schema has a table of
+  that name), its key (composite keys too, in the key's order, which `Find` takes its values in; `HasNoKey` without
+  one), its relationships
   (`HasPrincipalKey` for one to a unique key that isn't the primary key), a key the application numbers
   (`ValueGeneratedNever`), its indexes and unique constraints, a rowversion and a `jsonb` column. The context applies
   them all.
