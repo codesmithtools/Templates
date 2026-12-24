@@ -199,7 +199,7 @@ public string GetTableOwner()
 }
 
 // The database's default schema, when SQL Server hasn't one of that name: PostgreSQL's public, SQLite's main. The table
-// is scripted without it unless another schema has a table or view of the same name. Otherwise public.Rates and
+// is scripted without it unless another schema has something of the same name. Otherwise public.Rates and
 // dbo.Rates could both replace dbo.Rates in SQL Server.
 private string DefaultOwner
 {
@@ -216,9 +216,12 @@ public string GetTableOwner(bool includeDot)
 {
     if (SourceTable.Owner.Length == 0)
         return "";
-    if (SourceTable.Owner == DefaultOwner && !SourceTable.Database.Tables.Cast<SchemaObjectWithOwnerBase>()
+    // SQL Server can take Cafe and Café, or half and full width, for one name (its collation): any that may be are
+    const System.Globalization.CompareOptions same = System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace |
+        System.Globalization.CompareOptions.IgnoreWidth | System.Globalization.CompareOptions.IgnoreKanaType;
+    if (SourceTable.Owner == DefaultOwner && !SourceTable.ExtendedProperties.Contains("CS_AlsoNamedIn") && !SourceTable.Database.Tables.Cast<SchemaObjectWithOwnerBase>()
         .Concat(SourceTable.Database.Views.Cast<SchemaObjectWithOwnerBase>())
-        .Any(item => item.Owner != SourceTable.Owner && string.Equals(item.Name, SourceTable.Name, StringComparison.OrdinalIgnoreCase)))
+        .Any(item => item.Owner != SourceTable.Owner && string.Compare(item.Name, SourceTable.Name, System.Globalization.CultureInfo.InvariantCulture, same) == 0))
         return "";
     return Quote(SourceTable.Owner) + (includeDot ? "." : "");
 }
