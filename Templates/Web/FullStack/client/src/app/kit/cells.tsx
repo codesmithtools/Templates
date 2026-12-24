@@ -67,10 +67,10 @@ export function Value({ table, field, row, referred, full }: ValueProps) {
         : <span className="value-bool">No</span>;
     case "date":
     case "datetime": {
-      const date = parseDate(value);
+      const date = parseDate(value, field.utc);
       return (
         <time className="value-date" dateTime={String(value)} title={date ? formatRelative(date) : undefined}>
-          {text}
+          {text}{field.utc && field.kind === "datetime" && full && " UTC"}
           {full && date && <span className="value-date__relative">{formatRelative(date)}</span>}
         </time>
       );

@@ -26,7 +26,7 @@ public partial class <%= Names.Configuration(Table) %> : IEntityTypeConfiguratio
     public void Configure(EntityTypeBuilder<<%= Names.Entity(Table) %>> entity)
     {
         entity.ToTable("<%= Literal(Table.Name) %>"<%= Names.Schema(Table) == null ? "" : ", \"" + Literal(Names.Schema(Table)) + "\"" %><%= TableSettings() %>);
-<% if (Table.HasPrimaryKey) { %>
+<% if (Names.HasKey(Table)) { %>
         entity.HasKey(e => <%= Names.Members("e", Table, Names.KeyColumns(Table)) %>);
 <% } else { %>
         entity.HasNoKey();
@@ -51,7 +51,7 @@ public partial class <%= Names.Configuration(Table) %> : IEntityTypeConfiguratio
 <% } %>
 <% foreach (TableKeySchema key in Table.ForeignKeys) { if (!Names.Related(key, Exclude)) continue; bool one = Names.OneToOne(key); %>
         entity.HasOne(d => d.<%= Names.Navigation(key, Exclude) %>).<%= one ? "WithOne" : "WithMany" %>(p => p.<%= Names.Inverse(key, Exclude) %>)
-            .HasForeignKey<%= one ? "<" + Names.Entity(Table) + ">" : "" %>(d => <%= Names.Members("d", Table, key.ForeignKeyMemberColumns) %>)<% if (!Names.RefersToPrimaryKey(key)) { %>
+            .HasForeignKey<%= one ? "<" + Names.Entity(Table) + ">" : "" %>(d => <%= Names.Members("d", Table, Names.ForeignKeyColumns(key)) %>)<% if (!Names.RefersToPrimaryKey(key)) { %>
             .HasPrincipalKey<%= one ? "<" + Names.Entity(key.PrimaryKeyTable) + ">" : "" %>(p => <%= Names.Members("p", key.PrimaryKeyTable, key.PrimaryKeyMemberColumns) %>)<% } if (Names.OnDelete(key) != null) { %>
             .OnDelete(DeleteBehavior.<%= Names.OnDelete(key) %>)<% } %>
             .HasConstraintName("<%= Literal(key.Name) %>");

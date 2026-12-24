@@ -55,6 +55,8 @@ public sealed class Model
                 Notes.Add($"`{table.Name}` is a temporal table's history: the database writes it.");
             else if (!table.HasPrimaryKey)
                 Notes.Add($"`{table.Name}` has no primary key: a business object couldn't save it.");
+            else if (Names.Unkeyable(table) is ColumnSchema part)
+                Notes.Add($"`{table.Name}`'s key has `{part.Name}` ({part.NativeType}), which EF Core can't have in a key: a business object couldn't save it.");
             else
             {
                 foreach (MemberColumnSchema column in table.PrimaryKey.MemberColumns)

@@ -22,6 +22,10 @@ private void Generate()
 {
     Directory.CreateDirectory(OutputDirectory);
     var written = new HashSet<string>();
+    foreach (string unrelated in Names.Unrelated(SourceDatabase, Exclude))
+        Warning(unrelated);
+    foreach (TableSchema table in Names.Tables(SourceDatabase, Exclude).Where(t => Names.Unkeyable(t) != null))
+        Warning(table.FullName + "'s key has " + Names.Unkeyable(table).Name + " (" + Names.Unkeyable(table).NativeType + "), which EF Core can't have in a key: the entity is keyless, so it's only read.");
     foreach (TableSchema table in Names.Tables(SourceDatabase, Exclude))
     {
         var entity = Create<EntityTemplate>();

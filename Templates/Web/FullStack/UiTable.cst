@@ -74,6 +74,8 @@ export const <%= variable %> = kit.defineTable<<%= types %>>({
        if (Web.Limited(column)) parts.Add("maxLength: " + column.Size);
        if (Web.BitString(column) != null && Web.BitLength(column) > 0) parts.Add((Web.BitExact(column) ? "minLength: " + Web.BitLength(column) + ", " : "") + "maxLength: " + Web.BitLength(column));
        if (Ui.Zoned(column)) parts.Add("zoned: true");
+       if (Ui.Utc(column)) parts.Add("utc: true");
+       if (Web.AsText(column)) parts.Add("exact: true");
        if (Ui.Kind(column) == "integer") { var range = Ui.Range(column); parts.Add("min: " + range.Min); parts.Add("max: " + range.Max); }
        if (Web.Exact(column)) { parts.Add("precision: " + column.Precision); parts.Add("scale: " + column.Scale); }
        if (Ui.Default(column) != null) parts.Add("default: " + Ui.Default(column));

@@ -257,6 +257,8 @@ private void Generate(Model model)
 // Problems), as Model.md lists them too.
 private void Warn(Model model)
 {
+    foreach (string unrelated in Names.Unrelated(SourceDatabase, Exclude))
+        Warning(unrelated);
     var keyless = Names.Tables(SourceDatabase, Exclude).Where(t => !t.HasPrimaryKey).Select(t => t.Name).ToList();
     if (keyless.Count > 0)
         Warning(Model.And(keyless) + (keyless.Count == 1 ? " has" : " have") + " no primary key: no business objects or pages, as an object couldn't save a row (" + (keyless.Count == 1 ? "its EF Core entity is" : "their EF Core entities are") + " there, keyless).");

@@ -12,29 +12,55 @@ const formatter = (key: string, make: () => Intl.NumberFormat) => {
 
 const locale = () => customize().locale;
 
-export function formatInteger(value: number, grouped = true): string {
-  return grouped ? formatter("integer", () => new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 })).format(value) : String(value);
+/** A number, or one the API has as text (its field is exact): every digit is shown, which JavaScript's numbers would
+ * round. */
+export type Numeric = number | string;
+
+// Intl formats a number's text exactly (its types know that as `${number}`)
+const text = (value: Numeric) => value as number;
+
+// the decimal places a value has (0.0001: 4; 1e-7: 7)
+function places(value: Numeric): number {
+  const [, fraction = "", exponent = "0"] = /^[-+]?\d*\.?(\d*?)0*(?:e([-+]?\d+))?$/i.exec(String(value)) ?? [];
+  return Math.min(Math.max(fraction.length - Number(exponent), 0), 100);
 }
 
-export function formatDecimal(value: number, scale?: number): string {
-  return formatter(`decimal:${scale ?? ""}`, () =>
-    new Intl.NumberFormat(locale(), { minimumFractionDigits: 0, maximumFractionDigits: scale ?? 6 })).format(value);
+export function formatInteger(value: Numeric, grouped = true): string {
+  return grouped ? formatter("integer", () => new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 })).format(text(value)) : String(value);
 }
 
-export function formatMoney(value: number): string {
+/** A number with the decimal places it has (as many as its column keeps). A double's noise after its 15 digits isn't
+ * shown: 0.1 + 0.2 is 0.3. */
+export function formatDecimal(value: Numeric, scale?: number): string {
+  const most = scale ?? places(typeof value === "number" ? Number(value.toPrecision(15)) : value);
+  return formatter(`decimal:${most}`, () =>
+    new Intl.NumberFormat(locale(), { minimumFractionDigits: 0, maximumFractionDigits: most })).format(text(value));
+}
+
+/** An amount, with its currency's decimal places and more where it has them: a fee of 0.0049 is $0.0049, not $0.00. */
+export function formatMoney(value: Numeric): string {
   const currency = customize().currency ?? "USD";
-  return formatter(`money:${currency}`, () => new Intl.NumberFormat(locale(), { style: "currency", currency })).format(value);
+  const usual = formatter(`money:${currency}`, () => new Intl.NumberFormat(locale(), { style: "currency", currency }));
+  const most = places(value);
+  if (most <= (usual.resolvedOptions().maximumFractionDigits ?? 2)) return usual.format(text(value));
+  return formatter(`money:${currency}:${most}`, () => new Intl.NumberFormat(locale(), { style: "currency", currency, maximumFractionDigits: most })).format(text(value));
 }
+
+/** Whether a value is a number, or the text of one (an exact field's). */
+export const isNumber = (field: Field, value: unknown): value is Numeric =>
+  typeof value === "number" || (field.exact === true && typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value));
 
 /** A compact count: 1.2K. */
 export function formatCount(value: number): string {
   return value < 10000 ? formatInteger(value) : formatter("compact", () => new Intl.NumberFormat(locale(), { notation: "compact" })).format(value);
 }
 
-/** A date or time from the API (ISO 8601), as a Date; undefined where it isn't one. */
-export function parseDate(value: unknown): Date | undefined {
+/** A date or time from the API (ISO 8601), as a Date; undefined where it isn't one. One without a time zone is the
+ * browser's time, or for a UTC field (utc), UTC. */
+export function parseDate(value: unknown, utc = false): Date | undefined {
   if (typeof value !== "string" || !value) return undefined;
-  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00" : value);
+  const text = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00" : value;
+  const date = new Date(utc && !/(Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text + "Z" : text);
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
@@ -61,11 +87,11 @@ export function formatValue(field: Field, value: unknown): string {
   if (Array.isArray(value)) return value.map((item) => (item === null || item === undefined ? "∅" : String(item))).join(", ");
   switch (field.kind) {
     case "integer":
-      return typeof value === "number" ? formatInteger(value, !field.mono) : String(value);
+      return isNumber(field, value) ? formatInteger(value, !field.mono) : String(value);
     case "decimal":
-      return typeof value === "number" ? formatDecimal(value, field.scale) : String(value);
+      return isNumber(field, value) ? formatDecimal(value, field.scale) : String(value);
     case "money":
-      return typeof value === "number" ? formatMoney(value) : String(value);
+      return isNumber(field, value) ? formatMoney(value) : String(value);
     case "boolean":
       return value ? "Yes" : "No";
     case "date":
@@ -73,8 +99,11 @@ export function formatValue(field: Field, value: unknown): string {
       const date = parseDate(value);
       return date ? formatDate(date, field.kind === "datetime") : String(value);
     }
-    case "binary":
-      return typeof value === "string" ? `${formatInteger(Math.floor((value.length * 3) / 4))} bytes` : "";
+    case "binary": {
+      if (typeof value !== "string" || field.key) return String(value);
+      const bytes = Math.floor((value.replace(/=+$/, "").length * 3) / 4); // base64: four characters for three
+      return `${formatInteger(bytes)} byte${bytes === 1 ? "" : "s"}`;
+    }
     case "set":
       return String(value).split(",").join(", ");
     default:
@@ -101,7 +130,8 @@ export function keyText(table: Table, row: Row): string {
 export function rowLabel(table: Table, row: Row): string {
   const shown = table.display.map((name) => row[name]).filter((value) => value !== null && value !== undefined && value !== "").join(" ");
   if (shown) return shown;
-  if (table.key.length === 1 && typeof row[table.key[0]] === "number") return "#" + String(row[table.key[0]]);
+  const field = table.key.length === 1 ? fieldNamed(table, table.key[0]) : undefined;
+  if (field && isNumber(field, row[field.name])) return "#" + String(row[field.name]);
   return keyText(table, row) || table.singular;
 }
 
@@ -119,14 +149,25 @@ export function rowPath(table: Table, row: Row): string {
   return "/" + table.name + (word ? "/by-key" : "") + table.key.map((name) => "/" + encodeURIComponent(String(row[name] ?? ""))).join("");
 }
 
-/** A row's key from its page's parameters, as the key's types have it (numbers as numbers). */
+/** A field's value from its text (an address's, a form's), as the API has it: a number as a number, or as text where
+ * the field is exact. */
+export function fromText(field: Field | undefined, text: string): unknown {
+  if (field?.kind === "boolean" && (text === "true" || text === "false")) return text === "true";
+  if (!field || !isNumeric(field) || field.exact || text.trim() === "") return text;
+  const number = Number(text);
+  return Number.isNaN(number) ? text : number;
+}
+
+/** A row's key from its page's parameters, as the key's types have it. */
 export function keyFromParams(table: Table, params: Record<string, string>): Row {
-  return Object.fromEntries(table.key.map((name) => {
-    const field = fieldNamed(table, name);
-    const text = params[name] ?? "";
-    const number = Number(text);
-    return [name, field && (field.kind === "integer" || field.kind === "decimal" || field.kind === "money") && text !== "" && !Number.isNaN(number) ? number : text];
-  }));
+  return Object.fromEntries(table.key.map((name) => [name, fromText(fieldNamed(table, name), params[name] ?? "")]));
+}
+
+/** A value to find a row by, as text that's the same whatever the column's type: a bigint's "42" for an int's 42, 2.5
+ * for 2.50. */
+export function sameKey(field: Field | undefined, value: unknown): string {
+  const text = String(value);
+  return field && isNumeric(field) && text.includes(".") && !/e/i.test(text) ? text.replace(/\.?0+$/, "") : text;
 }
 
 /** Whether a field is a number (right-aligned, in tabular figures). */
@@ -143,8 +184,8 @@ export function describeField(field: Field): string {
     case "url": return "A web address";
     case "uuid": return "A GUID";
     case "date": return "A date";
-    case "datetime": return "A date and time";
-    case "time": return "A time of day";
+    case "datetime": return field.utc ? "A date and time, UTC" : "A date and time";
+    case "time": return field.utc ? "A time of day, UTC" : "A time of day";
     case "json": return "JSON";
     case "binary": return "Base64";
     case "bits": return field.minLength !== undefined && field.minLength === field.maxLength ? `${field.minLength} bits, 0 or 1` : field.maxLength !== undefined ? `Up to ${field.maxLength} bits, 0 or 1` : "Bits, 0 or 1";

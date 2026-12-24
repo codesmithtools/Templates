@@ -153,7 +153,18 @@ public static class Ui
     public static bool Mono(ColumnSchema column) =>
         column.IsPrimaryKeyMember || column.IsForeignKeyMember || Kind(column) is "uuid" or "binary" or "json" or "bits";
 
-    /// <summary>A whole number's limits: its type's (an int's), within what JavaScript counts exactly.</summary>
+    /// <summary>A date and time, or a time, that's UTC and doesn't say so (its default is the UTC time, or its name ends
+    /// in Utc): the form's Now is UTC's.</summary>
+    public static bool Utc(ColumnSchema column)
+    {
+        if (Kind(column) is not ("datetime" or "date" or "time") || Zoned(column))
+            return false;
+        string text = (Web.Default(column) ?? "").ToLowerInvariant();
+        return Regex.IsMatch(text, @"utc|at time zone 'utc'") || Regex.IsMatch(column.Name, "(Utc|UTC|_utc)$") ||
+            Web.Provider(column.Table.Database) == "SQLiteSchemaProvider" && !text.Contains("localtime") && Regex.IsMatch(text, @"current_|'now'");
+    }
+
+    /// <summary>A whole number's limits: its type's (an int's), as text where the number is (a bigint).</summary>
     public static (string Min, string Max) Range(ColumnSchema column)
     {
         switch (Names.Type(column).TrimEnd('?'))
@@ -164,8 +175,8 @@ public static class Ui
             case "ushort": return ("0", "65535");
             case "int": return ("-2147483648", "2147483647");
             case "uint": return ("0", "4294967295");
-            case "ulong": return ("0", "Number.MAX_SAFE_INTEGER");
-            default: return ("Number.MIN_SAFE_INTEGER", "Number.MAX_SAFE_INTEGER");
+            case "ulong": return ("0", "\"18446744073709551615\"");
+            default: return ("\"-9223372036854775808\"", "\"9223372036854775807\"");
         }
     }
 
@@ -197,8 +208,8 @@ public static class Ui
         {
             string number = Regex.Replace(literal, @"^\(\w+\)|[dfulmL]+$", "");
             if (decimal.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal parsed) &&
-                parsed >= -9007199254740991m && parsed <= 9007199254740991m)
-                return parsed.ToString(CultureInfo.InvariantCulture);
+                (Web.AsText(column) || parsed >= -9007199254740991m && parsed <= 9007199254740991m))
+                return Web.AsText(column) ? Ts(parsed.ToString(CultureInfo.InvariantCulture)) : parsed.ToString(CultureInfo.InvariantCulture);
         }
         return null;
     }
